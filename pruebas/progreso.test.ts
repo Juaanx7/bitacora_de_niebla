@@ -17,7 +17,8 @@ const almacen = {
   setItem: (clave: string, valor: string) => void datos.set(clave, valor),
   removeItem: (clave: string) => void datos.delete(clave),
 }
-const progreso = crearProgresoLocal(() => almacen)
+const entorno = { despejadoInicial: () => [7, 8, 7] }
+const progreso = crearProgresoLocal(entorno, () => almacen)
 
 beforeEach(() => {
   datos = new Map()
@@ -57,8 +58,10 @@ describe('partida dañada', () => {
     ['otra cosa', '"hola"'],
     ['sin versión', JSON.stringify({ partida })],
     ['versión sin conversión', JSON.stringify({ version: 0, partida })],
-    ['estado desconocido', JSON.stringify({ version: 1, partida: { ...partida, lugares: { molino: 'x' } } })],
-    ['campo faltante', JSON.stringify({ version: 1, partida: { ...partida, posicion: undefined } })],
+    ['estado desconocido', JSON.stringify({ version: VERSION_ACTUAL, partida: { ...partida, lugares: { molino: 'x' } } })],
+    ['niebla ilegible', JSON.stringify({ version: VERSION_ACTUAL, partida: { ...partida, despejado: ['a'] } })],
+    ['partida vieja ilegible', JSON.stringify({ version: 1, partida: { ...partida, lugares: null } })],
+    ['campo faltante', JSON.stringify({ version: VERSION_ACTUAL, partida: { ...partida, posicion: undefined } })],
   ])('%s: arranca de cero y conserva una copia', async (_, roto) => {
     datos.set(CLAVE, roto)
     expect(await progreso.cargar()).toEqual({ tipo: 'danada' })
@@ -78,9 +81,29 @@ describe('versiones', () => {
     expect([...datos]).toEqual([[CLAVE, nueva]])
   })
 
+  it('una partida de la versión 1 conserva todo y recibe despejado lo que ya conocía', () => {
+    const deLaEtapa1 = {
+      introVista: true,
+      personaje: partida.personaje,
+      finalVisto: false,
+      lugares: { molino: 'revelado', vado: 'encontrado', mirador: 'pendiente' },
+      vecinosHablados: ['rosa'],
+      posicion: { lon: -64.63, lat: -30.78 },
+    }
+    const pedidos: unknown[] = []
+    const lectura = leerPartida(JSON.stringify({ version: 1, partida: deLaEtapa1 }), {
+      despejadoInicial: (...pedido) => {
+        pedidos.push(pedido)
+        return [7, 8, 7]
+      },
+    })
+    expect(lectura).toEqual({ tipo: 'partida', partida: { ...deLaEtapa1, despejado: [7, 8] } })
+    expect(pedidos).toEqual([[deLaEtapa1.posicion, ['molino', 'vado']]])
+  })
+
   it('convierte una versión vieja paso a paso', () => {
     const vieja = JSON.stringify({ version: 1, partida: { ...partida, finalVisto: 'no' } })
-    const lectura = leerPartida(vieja, 3, {
+    const lectura = leerPartida(vieja, entorno, 3, {
       1: (p) => ({ ...(p as object), finalVisto: 0 }),
       2: (p) => ({ ...(p as object), finalVisto: false }),
     })
@@ -89,7 +112,7 @@ describe('versiones', () => {
 })
 
 it('si el dispositivo no permite guardar, lo informa sin lanzar errores', async () => {
-  const cerrado = crearProgresoLocal(() => {
+  const cerrado = crearProgresoLocal(entorno, () => {
     throw new Error('SecurityError')
   })
   expect(await cerrado.cargar()).toEqual({ tipo: 'sinAcceso' })

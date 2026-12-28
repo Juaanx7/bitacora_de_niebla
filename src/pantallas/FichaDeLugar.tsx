@@ -7,12 +7,11 @@ interface Props {
   numero: number
   estado: EstadoLugar
   vecinosHablados: readonly Vecino[]
-  alEncontrar: () => void
   alRevelar: () => void
 }
 
 export function FichaDeLugar(props: Props) {
-  const { lugar, numero, estado, vecinosHablados, alEncontrar, alRevelar } = props
+  const { lugar, numero, estado, vecinosHablados, alRevelar } = props
   const titulo = useRef<HTMLHeadingElement>(null)
   const revelado = estado === 'revelado'
 
@@ -77,22 +76,20 @@ export function FichaDeLugar(props: Props) {
                   </p>
                 ),
             )}
-            {/* Provisorio: el mapa y la cámara reemplazan a este botón en las próximas etapas. */}
-            <button
-              type="button"
-              aria-label={`${estado === 'pendiente' ? 'Encontrar' : 'Revelar'} la foto ${numero}`}
-              onClick={() => {
-                if (estado === 'pendiente') {
-                  alEncontrar()
-                  return
-                }
-                alRevelar()
-                // El botón desaparece, así que el foco pasa al título de la foto revelada.
-                titulo.current?.focus({ preventScroll: true })
-              }}
-            >
-              {estado === 'pendiente' ? 'Encontrar' : 'Revelar'}
-            </button>
+            {/* Provisorio: la cámara reemplaza a este botón en la etapa 4. */}
+            {estado === 'encontrado' && (
+              <button
+                type="button"
+                aria-label={`Revelar la foto ${numero}`}
+                onClick={() => {
+                  alRevelar()
+                  // El botón desaparece, así que el foco pasa al título de la foto revelada.
+                  titulo.current?.focus({ preventScroll: true })
+                }}
+              >
+                Revelar
+              </button>
+            )}
           </>
         )}
       </div>

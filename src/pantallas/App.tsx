@@ -5,6 +5,7 @@ import { finalHabilitado } from '../reglas'
 import { Final } from './Final'
 import { Introduccion } from './Introduccion'
 import { CrearPersonaje } from './CrearPersonaje'
+import { Mapa } from './Mapa'
 import { Rollo } from './Rollo'
 import { usePartida, type Aviso } from './usePartida'
 
@@ -23,11 +24,16 @@ interface Props {
 export function App({ contenido, progreso }: Props) {
   const ids = useMemo(() => contenido.lugares.map((lugar) => lugar.id), [contenido])
   const { partida, hacer, aviso, cerrarAviso } = usePartida(progreso, ids)
-  const [enFinal, setEnFinal] = useState(false)
+  const [pantalla, setPantalla] = useState<'mapa' | 'rollo' | 'final'>('mapa')
 
   if (!partida) return <p className="cargando">Abriendo la bitácora…</p>
 
-  const pantalla = () => {
+  const verFinal = () => {
+    hacer({ tipo: 'verFinal' })
+    setPantalla('final')
+  }
+
+  const contenidoDePantalla = () => {
     if (!partida.introVista) {
       return (
         <Introduccion
@@ -38,41 +44,56 @@ export function App({ contenido, progreso }: Props) {
         />
       )
     }
-    if (!partida.personaje) {
+    const { personaje } = partida
+    if (!personaje) {
       return (
         <CrearPersonaje
           caminos={contenido.textos.caminos}
-          alCrear={(personaje) => {
-            hacer({ tipo: 'crearPersonaje', personaje })
+          alCrear={(nuevo) => {
+            hacer({ tipo: 'crearPersonaje', personaje: nuevo })
           }}
         />
       )
     }
-    if (enFinal && finalHabilitado(partida)) {
-      return (
-        <Final
-          contenido={contenido}
-          alVolver={() => {
-            setEnFinal(false)
-          }}
-          alComenzarDeNuevo={() => {
-            setEnFinal(false)
-            hacer({ tipo: 'comenzarDeNuevo' })
-          }}
-        />
-      )
-    }
+    const actual = pantalla === 'final' && !finalHabilitado(partida) ? 'mapa' : pantalla
     return (
-      <Rollo
-        contenido={contenido}
-        partida={partida}
-        personaje={partida.personaje}
-        hacer={hacer}
-        alVerFinal={() => {
-          hacer({ tipo: 'verFinal' })
-          setEnFinal(true)
-        }}
-      />
+      <>
+        {/* Sigue montado detrás de las otras pantallas, en pausa, para que volver sea inmediato. */}
+        <Mapa
+          contenido={contenido}
+          partida={partida}
+          visible={actual === 'mapa'}
+          hacer={hacer}
+          alVerRollo={() => {
+            setPantalla('rollo')
+          }}
+          alVerFinal={verFinal}
+        />
+        {actual === 'rollo' && (
+          <Rollo
+            contenido={contenido}
+            partida={partida}
+            personaje={personaje}
+            hacer={hacer}
+            alVolver={() => {
+              setPantalla('mapa')
+            }}
+            alVerFinal={verFinal}
+          />
+        )}
+        {actual === 'final' && (
+          <Final
+            contenido={contenido}
+            alVolver={() => {
+              setPantalla('mapa')
+            }}
+            alComenzarDeNuevo={() => {
+              setPantalla('mapa')
+              hacer({ tipo: 'comenzarDeNuevo' })
+            }}
+          />
+        )}
+      </>
     )
   }
 
@@ -86,7 +107,7 @@ export function App({ contenido, progreso }: Props) {
           </button>
         </div>
       )}
-      {pantalla()}
+      {contenidoDePantalla()}
     </>
   )
 }

@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import type { Contenido, Vecino } from '../contenido'
+import type { Contenido } from '../contenido'
 import {
   contarRevelados,
   estadoDe,
@@ -8,7 +7,7 @@ import {
   type Partida,
   type Personaje,
 } from '../reglas'
-import { Conversacion } from './Conversacion'
+import { BarraFinal } from './BarraFinal'
 import { FichaDeLugar } from './FichaDeLugar'
 import { Titulo } from './Titulo'
 
@@ -17,11 +16,11 @@ interface Props {
   partida: Partida
   personaje: Personaje
   hacer: (accion: Accion) => void
+  alVolver: () => void
   alVerFinal: () => void
 }
 
-export function Rollo({ contenido, partida, personaje, hacer, alVerFinal }: Props) {
-  const [hablandoCon, setHablandoCon] = useState<Vecino | null>(null)
+export function Rollo({ contenido, partida, personaje, hacer, alVolver, alVerFinal }: Props) {
   const { lugares, vecinos, textos } = contenido
   const hablados = vecinos.filter((vecino) => partida.vecinosHablados.includes(vecino.id))
   const camino = textos.caminos.find(({ id }) => id === personaje.camino)
@@ -36,22 +35,9 @@ export function Rollo({ contenido, partida, personaje, hacer, alVerFinal }: Prop
         </strong>
       </p>
 
-      <section className="papel" aria-labelledby="titulo-vecinos">
-        <h2 id="titulo-vecinos">Gente del pueblo</h2>
-        <div className="botonera">
-          {vecinos.map((vecino) => (
-            <button
-              key={vecino.id}
-              type="button"
-              onClick={() => {
-                setHablandoCon(vecino)
-              }}
-            >
-              Hablar con {vecino.nombre}
-            </button>
-          ))}
-        </div>
-      </section>
+      <button type="button" className="volver" onClick={alVolver}>
+        Volver al mapa
+      </button>
 
       <ol className="rollo">
         {lugares.map((lugar, indice) => (
@@ -61,9 +47,6 @@ export function Rollo({ contenido, partida, personaje, hacer, alVerFinal }: Prop
             numero={indice + 1}
             estado={estadoDe(partida, lugar.id) ?? 'pendiente'}
             vecinosHablados={hablados}
-            alEncontrar={() => {
-              hacer({ tipo: 'encontrarLugar', lugar: lugar.id })
-            }}
             alRevelar={() => {
               hacer({ tipo: 'revelarFoto', lugar: lugar.id })
             }}
@@ -71,26 +54,7 @@ export function Rollo({ contenido, partida, personaje, hacer, alVerFinal }: Prop
         ))}
       </ol>
 
-      {finalHabilitado(partida) && (
-        <div className="barra-final" role="status">
-          <p>Ya están todas las fotos.</p>
-          <button type="button" onClick={alVerFinal}>
-            Ver el final
-          </button>
-        </div>
-      )}
-
-      {hablandoCon && (
-        <Conversacion
-          vecino={hablandoCon}
-          alEscucharTodo={() => {
-            hacer({ tipo: 'hablarConVecino', vecino: hablandoCon.id })
-          }}
-          alCerrar={() => {
-            setHablandoCon(null)
-          }}
-        />
-      )}
+      {finalHabilitado(partida) && <BarraFinal alVerFinal={alVerFinal} />}
     </main>
   )
 }

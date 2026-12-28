@@ -1,8 +1,16 @@
 import { expect, test, type Page } from '@playwright/test'
 import { leerFuentes } from '../../herramientas/contenido'
-import { validarContenido } from '../../src/contenido/validar'
+import type { Vecino } from '../../src/contenido/tipos'
+import { validarContenido, validarMapa } from '../../src/contenido/validar'
+import { escalaNatural, limitarCentro } from '../../src/mundo/camara'
+import { RADIO_DE_LLEGADA, RADIO_DE_SALUDO } from '../../src/mundo/medidas'
+import { distancia, proyectar, type Punto } from '../../src/mundo/proyeccion'
+import { CLAVE } from '../../src/progreso/local'
+import type { Partida, Posicion } from '../../src/reglas'
 
-const { lugares, vecinos, textos } = validarContenido(leerFuentes(process.cwd()))
+const fuentes = leerFuentes(process.cwd())
+const { lugares, vecinos, textos } = validarContenido(fuentes)
+const mapa = validarMapa(fuentes.mapa)
 const total = lugares.length
 
 /** Nada se sale de los 360 px y todo lo que se toca mide 44 px o más. */
@@ -11,6 +19,7 @@ async function revisarPantalla(page: Page) {
     const lista: string[] = []
     if (document.documentElement.scrollWidth > window.innerWidth) lista.push('hay desborde horizontal')
     for (const control of document.querySelectorAll('button, a, input:not([type=radio]), .opcion')) {
+      if (!control.checkVisibility()) continue
       const { width, height } = control.getBoundingClientRect()
       if (width < 44 || height < 44) lista.push(`${control.textContent}: ${width}x${height}`)
     }
@@ -26,31 +35,127 @@ async function revisarAnonimato(page: Page) {
   expect(html).not.toContain(textos.final.creditoMapa)
 }
 
+/** Junta los pedidos a otros sitios y los errores, para comprobar al final que no hubo ninguno. */
+function vigilar(page: Page, baseURL = '') {
+  const problemas: string[] = []
+  page.on('request', (pedido) => {
+    if (!/^(data|blob):/.test(pedido.url()) && !pedido.url().startsWith(baseURL)) problemas.push(pedido.url())
+  })
+  page.on('pageerror', (error) => problemas.push(error.message))
+  page.on('console', (mensaje) => {
+    if (mensaje.type() === 'error') problemas.push(mensaje.text())
+  })
+  return problemas
+}
+
 async function crearPersonaje(page: Page) {
+  await page.goto('/')
+  await crearPersonajeSinRecargar(page)
+  await expect(page.locator('.marco canvas')).toBeVisible()
+}
+
+async function crearPersonajeSinRecargar(page: Page) {
   await page.getByRole('button', { name: 'Leer la nota' }).click()
   await page.getByRole('button', { name: 'Agarrar la cámara' }).click()
   await page.getByLabel('Tu nombre').fill('Ana')
   await page.getByRole('radio', { name: /Observador/ }).check()
   await page.getByRole('button', { name: 'Salir a caminar' }).click()
-  await expect(page.getByRole('heading', { name: 'El rollo de Ana' })).toBeVisible()
 }
 
-async function revelar(page: Page, numero: number) {
-  await page.getByRole('button', { name: `Encontrar la foto ${numero}`, exact: true }).click()
-  await page.getByRole('button', { name: `Revelar la foto ${numero}`, exact: true }).click()
+const guardada = (page: Page) =>
+  page.evaluate((clave) => {
+    const texto = localStorage.getItem(clave)
+    return (JSON.parse(texto ?? '{}') as { partida: Partida }).partida
+  }, CLAVE)
+
+async function dondeEsta(page: Page): Promise<Punto> {
+  const { posicion } = await guardada(page)
+  if (!posicion) throw new Error('la partida no tiene posición')
+  return proyectar(posicion)
 }
 
-test('una partida entera, del comienzo al final y otra vez al comienzo', async ({ page, baseURL }) => {
-  const ajenos: string[] = []
-  const errores: string[] = []
-  page.on('request', (pedido) => {
-    if (!pedido.url().startsWith(baseURL ?? '') && !pedido.url().startsWith('data:')) ajenos.push(pedido.url())
-  })
-  page.on('pageerror', (error) => errores.push(error.message))
-  page.on('console', (mensaje) => {
-    if (mensaje.type() === 'error') errores.push(mensaje.text())
-  })
+/**
+ * Toca un punto del mundo como lo haría una persona: si no está a la vista, arrastra el mapa
+ * hasta que aparezca. Necesita que el personaje esté quieto, con la cámara centrada en él.
+ */
+async function tocarEnElMapa(page: Page, meta: Punto) {
+  const { width: ancho, height: alto } = page.viewportSize() ?? { width: 0, height: 0 }
+  const pantalla = { ancho, alto }
+  const { x, y } = await dondeEsta(page)
+  let vista = limitarCentro({ x, y: y - 30, escala: escalaNatural(pantalla) }, pantalla)
+  const { escala } = vista
+  const limite = { x: ancho / 2 - 30, y: alto / 2 - 110 }
+  const acotar = (valor: number, maximo: number) => Math.max(-maximo, Math.min(maximo, valor))
+  for (let i = 0; i < 20; i++) {
+    const falta = { x: (meta.x - vista.x) * escala, y: (meta.y - vista.y) * escala }
+    if (Math.abs(falta.x) <= limite.x && Math.abs(falta.y) <= limite.y) {
+      await page.touchscreen.tap(ancho / 2 + falta.x, alto / 2 + falta.y)
+      return
+    }
+    const dx = acotar(falta.x, ancho - 60)
+    const dy = acotar(falta.y, alto - 220)
+    await page.mouse.move(ancho / 2 + dx / 2, alto / 2 + dy / 2)
+    await page.mouse.down()
+    await page.mouse.move(ancho / 2 - dx / 2, alto / 2 - dy / 2)
+    await page.mouse.up()
+    vista = limitarCentro({ x: vista.x + dx / escala, y: vista.y + dy / escala, escala }, pantalla)
+  }
+  throw new Error('no se pudo llevar el punto a la vista')
+}
 
+/** Camina hasta una posición y espera a que el personaje se detenga y la cámara lo alcance. */
+async function caminarHasta(page: Page, posicion: Posicion, radio: number) {
+  const meta = proyectar(posicion)
+  await tocarEnElMapa(page, meta)
+  await expect
+    .poll(async () => distancia(await dondeEsta(page), meta), { timeout: 40_000 })
+    .toBeLessThanOrEqual(radio)
+  await esperarQueSeDetenga(page)
+}
+
+/** A menos de 85 unidades de la meta, llegar y que la cámara se acomode lleva menos de un segundo. */
+const esperarQueSeDetenga = (page: Page) => page.waitForTimeout(1000)
+
+async function escuchar(page: Page, vecino: Vecino) {
+  for (let i = 1; i < vecino.dialogo.length; i++) {
+    await page.getByRole('button', { name: 'Seguir' }).click()
+  }
+  await page.getByRole('button', { name: '¡Gracias!' }).click()
+}
+
+const anuncio = (page: Page) => page.locator('.mapa [role=status].solo-lectores')
+
+/** Diferencia media de color, de 0 a 255, entre dos capturas. */
+const diferencia = (page: Page, a: Buffer, b: Buffer) =>
+  page.evaluate(
+    async (imagenes) => {
+      const [una, otra] = await Promise.all(
+        imagenes.map(async (base64) => {
+          const imagen = new Image()
+          imagen.src = `data:image/png;base64,${base64}`
+          await imagen.decode()
+          const lienzo = document.createElement('canvas')
+          lienzo.width = imagen.width
+          lienzo.height = imagen.height
+          const c = lienzo.getContext('2d')
+          c?.drawImage(imagen, 0, 0)
+          return c?.getImageData(0, 0, imagen.width, imagen.height).data ?? []
+        }),
+      )
+      if (!una || !otra || una.length !== otra.length) return Infinity
+      let suma = 0
+      for (let i = 0; i < una.length; i++) suma += Math.abs((una[i] ?? 0) - (otra[i] ?? 0))
+      return suma / una.length
+    },
+    [a.toString('base64'), b.toString('base64')],
+  )
+
+test('del comienzo a la primera charla y el primer lugar, y seguir después de recargar', async ({
+  page,
+  baseURL,
+}) => {
+  const problemas = vigilar(page, baseURL)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
   await expect(page.getByText(textos.intro.llegada)).toBeVisible()
   await revisarPantalla(page)
@@ -58,7 +163,6 @@ test('una partida entera, del comienzo al final y otra vez al comienzo', async (
   await page.getByRole('button', { name: 'Leer la nota' }).click()
   await expect(page.getByText(textos.intro.firma)).toBeVisible()
   await page.getByRole('button', { name: 'Agarrar la cámara' }).click()
-
   await page.getByRole('button', { name: 'Salir a caminar' }).click()
   await expect(page.getByText('Escribí un nombre para seguir.')).toBeVisible()
   await revisarPantalla(page)
@@ -66,38 +170,74 @@ test('una partida entera, del comienzo al final y otra vez al comienzo', async (
   await page.getByRole('radio', { name: /Observador/ }).check()
   await page.getByRole('button', { name: 'Salir a caminar' }).click()
 
-  await expect(page.getByText(`0 de ${total}`)).toBeVisible()
+  // Aparece en el mapa, sin que se nombre ningún lugar.
+  await expect(page.locator('.marco canvas')).toBeVisible()
   await revisarPantalla(page)
   await revisarAnonimato(page)
-  for (const { nombre } of lugares) {
-    await expect(page.getByRole('heading', { name: nombre })).toHaveCount(0)
-    await expect(page.getByAltText(nombre)).toHaveCount(0)
-  }
+  for (const { nombre } of lugares) await expect(page.getByText(nombre)).toHaveCount(0)
 
-  // Hablar con un vecino deja su dato en la ficha y devuelve el foco al botón.
-  const [vecino] = vecinos
-  if (!vecino) throw new Error('hace falta un vecino')
+  const vecino = vecinos[0]
+  const lugar = lugares.find(({ id }) => vecino && Object.hasOwn(vecino.pistas, id))
+  if (!vecino || !lugar) throw new Error('hace falta un vecino con una pista')
+  await caminarHasta(page, vecino.posicion, RADIO_DE_SALUDO)
+  await expect(anuncio(page).locator('p').last()).toHaveText(`Estás cerca de ${vecino.nombre}. Podés hablarle.`)
   const saludo = page.getByRole('button', { name: `Hablar con ${vecino.nombre}` })
   await saludo.click()
-  for (let i = 1; i < vecino.dialogo.length; i++) await page.getByRole('button', { name: 'Seguir' }).click()
-  await page.getByRole('button', { name: '¡Gracias!' }).click()
-  await expect(saludo).toBeFocused()
-  const pistas = Object.values(vecino.pistas)
-  await expect(page.getByText(`${vecino.nombre} dice:`)).toHaveCount(pistas.length)
+  await escuchar(page, vecino)
+  await expect(saludo).toBeVisible()
+  expect((await guardada(page)).vecinosHablados).toEqual([vecino.id])
 
-  await revelar(page, 1)
-  const primero = lugares[0]
-  if (!primero) throw new Error('hace falta un lugar')
-  await expect(page.getByText(primero.relato)).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Así llegué a esta foto' })).toHaveAttribute('href', primero.enlace)
-  await revisarAnonimato(page)
+  await caminarHasta(page, lugar.llegada, RADIO_DE_LLEGADA)
+  await expect.poll(async () => (await guardada(page)).lugares[lugar.id]).toBe('encontrado')
+  await revisarPantalla(page)
 
+  // Al recargar sigue en el mismo sitio y se ve lo mismo. Se compara sin el personaje ni los botones.
+  const costado = { x: 0, y: 90, width: 130, height: 420 }
+  await page.waitForTimeout(3000)
+  const antes = { partida: await guardada(page), captura: await page.screenshot({ clip: costado }) }
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'El rollo de Ana' })).toBeVisible()
-  await expect(page.getByText(`1 de ${total}`)).toBeVisible()
-  await expect(page.getByText(primero.relato)).toBeVisible()
+  await expect(page.locator('.marco canvas')).toBeVisible()
+  const despues = { partida: await guardada(page), captura: await page.screenshot({ clip: costado }) }
+  expect(despues.partida).toEqual(antes.partida)
+  expect(await diferencia(page, antes.captura, despues.captura)).toBeLessThan(2)
 
-  for (let numero = 2; numero <= total; numero++) await revelar(page, numero)
+  // En el rollo está el dato del vecino, y solo se puede revelar el lugar encontrado.
+  await page.getByRole('button', { name: 'Rollo' }).click()
+  await expect(page.getByRole('heading', { name: 'El rollo de Ana' })).toBeFocused()
+  await expect(page.getByText(`${vecino.nombre} dice:`)).toHaveCount(Object.keys(vecino.pistas).length)
+  await expect(page.getByRole('button', { name: /^Encontrar|^Hablar/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Revelar/ })).toHaveCount(1)
+  await revisarPantalla(page)
+  await page.getByRole('button', { name: `Revelar la foto ${lugares.indexOf(lugar) + 1}` }).click()
+  await expect(page.getByText(lugar.relato)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Así llegué a esta foto' })).toHaveAttribute('href', lugar.enlace)
+  await revisarAnonimato(page)
+  await page.getByRole('button', { name: 'Volver al mapa' }).click()
+  await expect(page.locator('.marco')).toBeFocused()
+  expect(problemas).toEqual([])
+})
+
+test('encontrar todos los lugares, revelarlos, ver el final y comenzar de nuevo', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(120_000)
+  const problemas = vigilar(page, baseURL)
+  await crearPersonaje(page)
+  const claroInicial = (await guardada(page)).despejado.length
+  for (const { id, llegada } of lugares) {
+    if ((await guardada(page)).lugares[id] !== 'pendiente') continue
+    await caminarHasta(page, llegada, RADIO_DE_LLEGADA)
+  }
+  await expect
+    .poll(async () => Object.values((await guardada(page)).lugares))
+    .toEqual(lugares.map(() => 'encontrado'))
+  await expect(page.getByRole('button', { name: 'Ver el final' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Rollo' }).click()
+  for (let numero = 1; numero <= total; numero++) {
+    await page.getByRole('button', { name: `Revelar la foto ${numero}`, exact: true }).click()
+  }
   await expect(page.getByText(`${total} de ${total}`)).toBeVisible()
   await revisarAnonimato(page)
   const cargadas = page.locator('.rollo img')
@@ -106,6 +246,8 @@ test('una partida entera, del comienzo al final y otra vez al comienzo', async (
     .poll(() => cargadas.evaluateAll((fotos) => fotos.every((f) => (f as HTMLImageElement).naturalWidth > 0)))
     .toBe(true)
 
+  await page.getByRole('button', { name: 'Volver al mapa' }).click()
+  await revisarPantalla(page)
   await page.getByRole('button', { name: 'Ver el final' }).click()
   await expect(page.getByText(textos.final.autor)).toBeVisible()
   await expect(page.getByText(textos.final.creditoMapa)).toBeVisible()
@@ -120,8 +262,57 @@ test('una partida entera, del comienzo al final y otra vez al comienzo', async (
   await page.reload()
   await expect(page.getByText(textos.intro.llegada)).toBeVisible()
 
-  expect(ajenos).toEqual([])
-  expect(errores).toEqual([])
+  // La partida nueva empieza en la plaza, con toda la niebla cerrada otra vez.
+  await crearPersonaje(page)
+  const nueva = await guardada(page)
+  expect(nueva.despejado).toHaveLength(claroInicial)
+  expect(distancia(await dondeEsta(page), proyectar(mapa.inicio))).toBeLessThan(40)
+  expect(problemas).toEqual([])
+})
+
+test('arrastrar y hacer zoom no hacen caminar, y recargar a mitad de camino no pierde nada', async ({
+  page,
+}) => {
+  await crearPersonaje(page)
+  const inicio = await dondeEsta(page)
+  await page.mouse.move(180, 400)
+  await page.mouse.down()
+  await page.mouse.move(120, 300, { steps: 4 })
+  await page.mouse.up()
+  await page.mouse.wheel(0, -200)
+
+  const cdp = await page.context().newCDPSession(page)
+  const dedos = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...xs: number[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: xs.map((x, id) => ({ x, y: 400, id })) })
+  await dedos('touchStart', 150)
+  await dedos('touchStart', 150, 210)
+  await dedos('touchMove', 100, 260)
+  await dedos('touchEnd', 100)
+  await dedos('touchEnd')
+
+  await page.getByRole('button', { name: 'Ver todo el mapa' }).click()
+  await expect(page.getByRole('button', { name: 'Alejar' })).toHaveAttribute('aria-disabled', 'true')
+  await page.getByRole('button', { name: 'Volver a caminar' }).click()
+  // Con la rueda y los dedos ya se llegó al zoom más cercano.
+  await expect(page.getByRole('button', { name: 'Acercar' })).toHaveAttribute('aria-disabled', 'true')
+  await page.getByRole('button', { name: 'Alejar' }).click()
+  await expect(page.getByRole('button', { name: 'Acercar' })).toHaveAttribute('aria-disabled', 'false')
+  await page.waitForTimeout(500)
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+  expect(await dondeEsta(page)).toEqual(inicio)
+
+  // Un toque sí camina, y al cerrar la página se guarda hasta donde llegó.
+  await page.reload()
+  await expect(page.locator('.marco canvas')).toBeVisible()
+  const lejos = lugares.reduce((a, b) =>
+    distancia(proyectar(a.llegada), inicio) > distancia(proyectar(b.llegada), inicio) ? a : b,
+  )
+  await tocarEnElMapa(page, proyectar(lejos.llegada))
+  await page.waitForTimeout(1500)
+  await page.reload()
+  const recorrido = distancia(await dondeEsta(page), inicio)
+  expect(recorrido).toBeGreaterThan(100)
+  expect(recorrido).toBeLessThan(700)
 })
 
 test('sin permiso para guardar se juega igual y se avisa una sola vez', async ({ page }) => {
@@ -135,13 +326,31 @@ test('sin permiso para guardar se juega igual y se avisa una sola vez', async ({
   await page.goto('/')
   await expect(page.getByRole('alert')).toContainText('no nos deja guardar')
   await page.getByRole('button', { name: 'Entendido' }).click()
-  await crearPersonaje(page)
-  await revelar(page, 1)
-  await expect(page.getByText(`1 de ${total}`)).toBeVisible()
+  await crearPersonajeSinRecargar(page)
+  await expect(page.locator('.marco canvas')).toBeVisible()
+  await page.getByRole('button', { name: 'Rollo' }).click()
+  await expect(page.getByText(`0 de ${total}`)).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
-test('se puede llegar al rollo solo con el teclado', async ({ page }) => {
+test('si el dispositivo no puede mostrar el mapa, se explica y se puede ver el rollo', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, tipo: string, ...resto: unknown[]) {
+      return tipo.startsWith('webgl') ? null : original.call(this, tipo as '2d', ...(resto as []))
+    } as typeof original
+    // @ts-expect-error: también sin lienzos fuera de la página.
+    delete window.OffscreenCanvas
+  })
+  await page.goto('/')
+  await crearPersonajeSinRecargar(page)
+  await expect(page.getByRole('alert')).toContainText('No pudimos mostrar el mapa')
+  await revisarPantalla(page)
+  await page.getByRole('button', { name: 'Rollo' }).click()
+  await expect(page.getByRole('heading', { name: 'El rollo de Ana' })).toBeVisible()
+})
+
+test('una partida corta solo con el teclado', async ({ page }) => {
   await page.goto('/')
   const tecla = async (...teclas: string[]) => {
     for (const t of teclas) await page.keyboard.press(t)
@@ -152,7 +361,42 @@ test('se puede llegar al rollo solo con el teclado', async ({ page }) => {
   await tecla('Enter', 'Tab')
   await page.keyboard.type('Ana')
   await tecla('Tab', 'ArrowRight', 'Tab', 'Space', 'Enter')
+  await expect(page.locator('.marco canvas')).toBeVisible()
+  await expect(page.locator('.marco')).toBeFocused()
+  await expect(page.locator('.marco')).toHaveClass(/con-teclado/)
+
+  // En la plaza hay alguien con quien hablar.
+  const cerca = page.getByRole('button', { name: /^Hablar con/ })
+  await expect(cerca).toBeVisible()
+  const vecino = vecinos.find(({ nombre }) => nombre === 'Elvira')
+  if (!vecino) throw new Error('falta el vecino de la plaza')
+  await tecla('Enter')
+  await expect(page.getByRole('dialog', { name: vecino.nombre })).toBeVisible()
+  await tecla(...vecino.dialogo.map(() => 'Enter'))
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.marco')).toBeFocused()
+  expect((await guardada(page)).vecinosHablados).toEqual([vecino.id])
+
+  // Hasta la esquina de la plaza, una cuadra hacia abajo y después por la calle de la iglesia.
+  await tecla('+', '-')
+  for (const flecha of ['ArrowLeft', 'ArrowDown', 'ArrowRight']) {
+    const antes = await dondeEsta(page)
+    await tecla(flecha)
+    // Son cuadras de menos de 4 segundos: la posición se guarda recién al detenerse.
+    await expect.poll(async () => distancia(antes, await dondeEsta(page))).toBeGreaterThan(20)
+  }
+  await expect(anuncio(page)).toContainText('Encontraste un lugar de las fotos')
+  await expect.poll(async () => Object.values((await guardada(page)).lugares)).toContain('encontrado')
+
+  await tecla('Tab')
+  await expect(page.getByRole('button', { name: 'Rollo' })).toBeFocused()
+  await expect(page.locator(':focus')).toHaveCSS('outline-style', 'solid')
+  await tecla('Enter')
   await expect(page.getByRole('heading', { name: 'El rollo de Ana' })).toBeFocused()
   await tecla('Tab')
-  await expect(page.locator(':focus')).toHaveCSS('outline-style', 'solid')
+  await expect(page.getByRole('button', { name: 'Volver al mapa' })).toBeFocused()
+  await tecla('Tab')
+  await expect(page.getByRole('button', { name: /^Revelar la foto/ })).toBeFocused()
+  await tecla('Enter')
+  await expect(page.getByText(`1 de ${total}`)).toBeVisible()
 })

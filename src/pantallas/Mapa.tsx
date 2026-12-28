@@ -1,0 +1,285 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { direccionDeDibujo, type Contenido } from '../contenido'
+import type { EstadoDeLaVista, Mundo, Suceso } from '../mundo'
+import { finalHabilitado, type Accion, type Partida } from '../reglas'
+import { BarraFinal } from './BarraFinal'
+import { Conversacion } from './Conversacion'
+
+interface Props {
+  contenido: Contenido
+  partida: Partida
+  visible: boolean
+  hacer: (accion: Accion) => void
+  alVerRollo: () => void
+  alVerFinal: () => void
+}
+
+const FLECHAS: Readonly<Record<string, { x: number; y: number }>> = {
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+}
+
+export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFinal }: Props) {
+  const { lugares, vecinos } = contenido
+  const [estado, setEstado] = useState<'cargando' | 'listo' | 'error'>('cargando')
+  const [vista, setVista] = useState<EstadoDeLaVista>({
+    todo: false,
+    puedeAcercar: true,
+    puedeAlejar: true,
+  })
+  const [idCerca, setIdCerca] = useState<string | null>(null)
+  const [idHablando, setIdHablando] = useState<string | null>(null)
+  // El foco se marca recién al usar el teclado: el mapa lo recibe solo al aparecer.
+  const [conTeclado, setConTeclado] = useState(false)
+  // Quedan los últimos: si dos cosas pasan casi juntas, la segunda no tapa a la primera.
+  // El número distingue dos anuncios iguales seguidos, para que el lector los vuelva a leer.
+  const [anuncios, setAnuncios] = useState<readonly { numero: number; texto: string }[]>([])
+
+  const marco = useRef<HTMLDivElement>(null)
+  const mundo = useRef<Mundo | null>(null)
+  const cerca = vecinos.find(({ id }) => id === idCerca)
+  const hablando = vecinos.find(({ id }) => id === idHablando)
+
+  const alOcurrir = (suceso: Suceso) => {
+    const anunciar = (texto: string) => {
+      setAnuncios((previos) => [
+        ...previos.slice(-2),
+        { numero: (previos.at(-1)?.numero ?? 0) + 1, texto },
+      ])
+    }
+    const nombreDe = (id: string) => lugares.find((lugar) => lugar.id === id)?.nombre ?? ''
+    switch (suceso.tipo) {
+      case 'avance':
+        hacer({ tipo: 'despejar', celdas: suceso.celdas })
+        hacer({ tipo: 'moverPersonaje', posicion: suceso.posicion })
+        return
+      case 'lugarEncontrado':
+        hacer({ tipo: 'encontrarLugar', lugar: suceso.lugar })
+        anunciar(`Encontraste un lugar de las fotos: ${nombreDe(suceso.lugar)}.`)
+        return
+      case 'lugarVisitado':
+        anunciar(`Llegaste a ${nombreDe(suceso.lugar)}.`)
+        return
+      case 'vecinoCerca': {
+        setIdCerca(suceso.vecino)
+        const vecino = vecinos.find(({ id }) => id === suceso.vecino)
+        if (vecino) anunciar(`Estás cerca de ${vecino.nombre}. Podés hablarle.`)
+        return
+      }
+      case 'hablar':
+        setIdHablando(suceso.vecino)
+        return
+      case 'sinCamino':
+        anunciar('Por ahí no se puede ir.')
+        return
+      case 'vista':
+        setVista(suceso.vista)
+    }
+  }
+
+  // El mundo se crea una sola vez, así que mira lo último a través de esta referencia.
+  const ultimo = useRef({ partida, visible, alOcurrir })
+  useEffect(() => {
+    ultimo.current = { partida, visible, alOcurrir }
+  })
+
+  useEffect(() => {
+    const contenedor = marco.current
+    if (!contenedor) return
+    let vigente = true
+    const { partida: inicial } = ultimo.current
+    import('../mundo')
+      .then(({ crearMundo }) => {
+        // Si la pantalla se fue mientras se descargaba, no hace falta armar nada.
+        if (!vigente) return null
+        return crearMundo({
+          contenedor,
+          lugares,
+          vecinos,
+          partida: inicial,
+          direccionDeDibujo,
+          alOcurrir: (suceso) => {
+            if (vigente) ultimo.current.alOcurrir(suceso)
+          },
+        })
+      })
+      .then((creado) => {
+        if (!creado) return
+        if (!vigente) {
+          creado.destruir()
+          return
+        }
+        mundo.current = creado
+        creado.actualizar(ultimo.current.partida)
+        creado.ordenar({ tipo: 'pausar', pausa: !ultimo.current.visible })
+        setEstado('listo')
+      })
+      .catch((error: unknown) => {
+        console.warn('No se pudo mostrar el mapa.', error)
+        if (vigente) setEstado('error')
+      })
+    return () => {
+      mundo.current?.ordenar({ tipo: 'guardar' })
+      vigente = false
+      mundo.current?.destruir()
+      mundo.current = null
+    }
+  }, [lugares, vecinos])
+
+  useEffect(() => {
+    mundo.current?.actualizar(partida)
+  }, [partida])
+
+  useEffect(() => {
+    mundo.current?.ordenar({ tipo: 'pausar', pausa: !visible })
+    if (!visible) {
+      mundo.current?.ordenar({ tipo: 'guardar' })
+      return
+    }
+    window.scrollTo(0, 0)
+    marco.current?.focus({ preventScroll: true })
+  }, [visible])
+
+  useEffect(() => {
+    const guardar = () => mundo.current?.ordenar({ tipo: 'guardar' })
+    const alOcultar = () => {
+      if (document.hidden) guardar()
+    }
+    document.addEventListener('visibilitychange', alOcultar)
+    window.addEventListener('pagehide', guardar)
+    return () => {
+      document.removeEventListener('visibilitychange', alOcultar)
+      window.removeEventListener('pagehide', guardar)
+    }
+  }, [])
+
+  const alTeclear = (evento: KeyboardEvent) => {
+    if (hablando || evento.ctrlKey || evento.metaKey || evento.altKey) return
+    const flecha = FLECHAS[evento.key]
+    if (flecha) {
+      evento.preventDefault()
+      mundo.current?.ordenar({ tipo: 'caminarHacia', ...flecha })
+    } else if (evento.key === '+' || evento.key === '=') {
+      mundo.current?.ordenar({ tipo: 'acercar' })
+    } else if (evento.key === '-') {
+      mundo.current?.ordenar({ tipo: 'alejar' })
+    } else if (evento.key === 'Enter' && evento.target === marco.current && cerca) {
+      evento.preventDefault()
+      setIdHablando(cerca.id)
+    }
+  }
+
+  return (
+    <main
+      className="mapa"
+      hidden={!visible}
+      onKeyDown={alTeclear}
+      onKeyUp={() => {
+        setConTeclado(true)
+      }}
+      onPointerDown={() => {
+        setConTeclado(false)
+      }}
+    >
+      <h1 className="solo-lectores">Mapa del pueblo</h1>
+      <div
+        ref={marco}
+        className={conTeclado ? 'marco con-teclado' : 'marco'}
+        role="application"
+        tabIndex={0}
+        aria-label="Mapa ilustrado del pueblo entre la niebla"
+        aria-describedby="ayuda-del-mapa"
+        aria-busy={estado === 'cargando'}
+      />
+      <p id="ayuda-del-mapa" className="solo-lectores">
+        Con las flechas caminás hasta el próximo cruce. Con más y menos cambiás el zoom. Con Enter
+        hablás con el vecino que tengas cerca.
+      </p>
+      <div className="solo-lectores" role="status" aria-atomic="false">
+        {anuncios.map(({ numero, texto }) => (
+          <p key={numero}>{texto}</p>
+        ))}
+      </div>
+
+      {estado === 'cargando' && <p className="cargando-mapa">Abriendo el mapa…</p>}
+      {estado === 'error' && (
+        <div className="papel sin-mapa" role="alert">
+          <h2>No pudimos mostrar el mapa</h2>
+          <p>
+            Puede que este dispositivo no lo soporte o que se haya cortado la conexión. Probá
+            recargar la página. Mientras tanto, podés seguir viendo tu rollo.
+          </p>
+        </div>
+      )}
+
+      <div className="barra-del-mapa">
+        <button type="button" className="de-papel" onClick={alVerRollo}>
+          Rollo
+        </button>
+        {estado === 'listo' && (
+          <>
+            <button
+              type="button"
+              className="de-papel"
+              onClick={() => {
+                mundo.current?.ordenar({ tipo: 'verTodo', todo: !vista.todo })
+              }}
+            >
+              {vista.todo ? 'Volver a caminar' : 'Ver todo el mapa'}
+            </button>
+            <button
+              type="button"
+              className="de-papel cuadrado"
+              aria-label="Alejar"
+              aria-disabled={!vista.puedeAlejar}
+              onClick={() => {
+                mundo.current?.ordenar({ tipo: 'alejar' })
+              }}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="de-papel cuadrado"
+              aria-label="Acercar"
+              aria-disabled={!vista.puedeAcercar}
+              onClick={() => {
+                mundo.current?.ordenar({ tipo: 'acercar' })
+              }}
+            >
+              +
+            </button>
+          </>
+        )}
+      </div>
+
+      <div className="pie-del-mapa">
+        {cerca && !hablando && (
+          <button
+            type="button"
+            onClick={() => {
+              setIdHablando(cerca.id)
+            }}
+          >
+            Hablar con {cerca.nombre}
+          </button>
+        )}
+        {finalHabilitado(partida) && <BarraFinal alVerFinal={alVerFinal} />}
+      </div>
+
+      {hablando && (
+        <Conversacion
+          vecino={hablando}
+          alEscucharTodo={() => {
+            hacer({ tipo: 'hablarConVecino', vecino: hablando.id })
+          }}
+          alCerrar={() => {
+            setIdHablando(null)
+          }}
+        />
+      )}
+    </main>
+  )
+}

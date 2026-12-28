@@ -6,6 +6,10 @@ import tseslint from 'typescript-eslint'
 const SIN_ALMACENAMIENTO = 'El almacenamiento del navegador se usa solo desde src/progreso.'
 const SIN_NAVEGADOR = 'src/reglas es TypeScript puro: sin navegador, fechas ni azar propios.'
 
+const SOLO_MUNDO = 'PixiJS se usa solo desde src/mundo.'
+const MUNDO_APARTE =
+  "El mundo se carga recién cuando hace falta, con import('../mundo'): de ahí solo se importan tipos."
+
 const ALMACENAMIENTO = ['localStorage', 'sessionStorage', 'indexedDB', 'caches', 'cookieStore']
 
 export default tseslint.config(
@@ -34,7 +38,42 @@ export default tseslint.config(
     },
   },
 
-  // Límite 2: reglas no importa nada de afuera de su carpeta ni usa el entorno.
+  // Límite 2: PixiJS vive en mundo, que a su vez no sabe nada de React.
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/mundo/**', 'src/reglas/**'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { regex: '^(pixi\\.js|@pixi)(/|$)', message: SOLO_MUNDO },
+            { regex: '/mundo(/index(\\.ts)?)?$', message: MUNDO_APARTE, allowTypeImports: true },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        { selector: 'ImportExpression[source.value=/^(pixi\\.js|@pixi)/]', message: SOLO_MUNDO },
+      ],
+    },
+  },
+  {
+    files: ['src/mundo/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { regex: '^react(-dom)?(/|$)', message: 'src/mundo no usa React.' },
+            { regex: '/pantallas(/|$)', message: 'src/mundo no depende de las pantallas.' },
+          ],
+        },
+      ],
+    },
+  },
+
+  // Límite 3: reglas no importa nada de afuera de su carpeta ni usa el entorno.
   {
     files: ['src/reglas/**/*.{ts,tsx}'],
     rules: {

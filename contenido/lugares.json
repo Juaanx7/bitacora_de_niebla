@@ -24,7 +24,19 @@
     },
     "foto": "iglesia.jpg",
     "fotoDanada": "iglesia_rollo.jpg",
-    "enlace": "https://www.instagram.com/juanacostaph/"
+    "enlace": "https://www.instagram.com/juanacostaph/",
+    "dibujo": {
+      "archivo": "lugar-iglesia.png",
+      "ancla": {
+        "x": 97,
+        "y": 215
+      },
+      "desplazamiento": {
+        "x": 0,
+        "y": 94
+      },
+      "rotuloY": 27
+    }
   },
   {
     "id": "puente",
@@ -51,7 +63,19 @@
     },
     "foto": "puente.jpg",
     "fotoDanada": "puente_rollo.jpg",
-    "enlace": "https://www.instagram.com/juanacostaph/"
+    "enlace": "https://www.instagram.com/juanacostaph/",
+    "dibujo": {
+      "archivo": "lugar-puente.png",
+      "ancla": {
+        "x": 134,
+        "y": 99
+      },
+      "desplazamiento": {
+        "x": -26,
+        "y": 0
+      },
+      "rotuloY": 27
+    }
   },
   {
     "id": "pasarela",
@@ -78,7 +102,19 @@
     },
     "foto": "pasarela.jpg",
     "fotoDanada": "pasarela_rollo.jpg",
-    "enlace": "https://www.instagram.com/juanacostaph/"
+    "enlace": "https://www.instagram.com/juanacostaph/",
+    "dibujo": {
+      "archivo": "lugar-pasarela.png",
+      "ancla": {
+        "x": 137,
+        "y": 197
+      },
+      "desplazamiento": {
+        "x": 38,
+        "y": 0
+      },
+      "rotuloY": -108
+    }
   },
   {
     "id": "cordoba",
@@ -105,7 +141,19 @@
     },
     "foto": "cordoba.jpg",
     "fotoDanada": "cordoba_rollo.jpg",
-    "enlace": "https://www.instagram.com/juanacostaph/"
+    "enlace": "https://www.instagram.com/juanacostaph/",
+    "dibujo": {
+      "archivo": "lugar-cordoba.png",
+      "ancla": {
+        "x": 127,
+        "y": 174
+      },
+      "desplazamiento": {
+        "x": 0,
+        "y": -10
+      },
+      "rotuloY": 27
+    }
   },
   {
     "id": "domo",
@@ -132,7 +180,19 @@
     },
     "foto": "domo.jpg",
     "fotoDanada": "domo_rollo.jpg",
-    "enlace": "https://www.instagram.com/juanacostaph/"
+    "enlace": "https://www.instagram.com/juanacostaph/",
+    "dibujo": {
+      "archivo": "lugar-domo.png",
+      "ancla": {
+        "x": 131,
+        "y": 101
+      },
+      "desplazamiento": {
+        "x": 0,
+        "y": -52
+      },
+      "rotuloY": -66
+    }
   },
   {
     "id": "camino",
@@ -159,6 +219,18 @@
     },
     "foto": "camino.jpg",
     "fotoDanada": "camino_rollo.jpg",
-    "enlace": "https://www.instagram.com/juanacostaph/"
+    "enlace": "https://www.instagram.com/juanacostaph/",
+    "dibujo": {
+      "archivo": "lugar-camino.png",
+      "ancla": {
+        "x": 130,
+        "y": 115
+      },
+      "desplazamiento": {
+        "x": -10,
+        "y": 96
+      },
+      "rotuloY": 27
+    }
   }
 ]

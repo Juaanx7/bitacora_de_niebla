@@ -7,11 +7,18 @@ import { ErrorDeContenido, validarContenido } from '../src/contenido/validar'
 const reales = leerFuentes(process.cwd())
 
 type Ficha = Record<string, unknown>
+type Mapa = { calles: Ficha[]; casas: number[][]; inicio: unknown }
 
 /** Copia el contenido real, le aplica un cambio y devuelve los errores que aparecen. */
-function erroresAlCambiar(cambio: (lugares: Ficha[], vecinos: Ficha[]) => void): readonly string[] {
-  const copia = structuredClone(reales) as typeof reales & { lugares: Ficha[]; vecinos: Ficha[] }
-  cambio(copia.lugares, copia.vecinos)
+function erroresAlCambiar(
+  cambio: (lugares: Ficha[], vecinos: Ficha[], mapa: Mapa) => void,
+): readonly string[] {
+  const copia = structuredClone(reales) as typeof reales & {
+    lugares: Ficha[]
+    vecinos: Ficha[]
+    mapa: Mapa
+  }
+  cambio(copia.lugares, copia.vecinos, copia.mapa)
   try {
     validarContenido(copia)
     return []
@@ -80,7 +87,52 @@ describe('una ficha con un error dice archivo, ficha y campo', () => {
   })
 })
 
-it('sumar un lugar es agregar una ficha y sus dos fotos', () => {
+describe('mapa', () => {
+  it('calle suelta', () => {
+    const errores = erroresAlCambiar((_, __, mapa) => {
+      mapa.calles.push({ clase: 'calle', puntos: [[-64.64, -30.781], [-64.6401, -30.7811]] })
+    })
+    expect(errores).toEqual([
+      expect.stringMatching(/mapa\.json, calles, ficha \d+: está suelta, no comparte ningún vértice/),
+    ])
+  })
+
+  it('dibujo que falta, de un lugar, de un vecino o del personaje', () => {
+    const errores = erroresAlCambiar((lugares, vecinos) => {
+      for (const ficha of [primera(lugares), primera(vecinos)]) {
+        ficha.dibujo = { ...(ficha.dibujo as Ficha), archivo: 'no-esta.png' }
+      }
+    })
+    expect(errores).toHaveLength(2)
+    for (const error of errores) {
+      expect(error).toContain('"dibujo.archivo": el dibujo "no-esta.png" no existe en public/dibujos')
+    }
+    const dibujos = reales.dibujos?.filter((archivo) => archivo !== 'personaje-rio.png')
+    expect(() => validarContenido({ ...reales, dibujos })).toThrow('falta "personaje-rio.png"')
+  })
+
+  it('lugar y vecino a los que no se llega caminando', () => {
+    const errores = erroresAlCambiar((lugares, vecinos) => {
+      primera(lugares).llegada = { lon: -64.625, lat: -30.788 }
+      primera(vecinos).posicion = { lon: -64.625, lat: -30.788 }
+    })
+    expect(errores).toHaveLength(2)
+    expect(errores[0]).toMatch(/lugares\.json, ficha 1 .*"llegada": no se puede llegar caminando/)
+    expect(errores[1]).toMatch(/vecinos\.json, ficha 1 .*"posicion": no se puede llegar caminando/)
+  })
+
+  it('coordenadas fuera del mapa', () => {
+    const errores = erroresAlCambiar((lugares, _, mapa) => {
+      primera(lugares).posicion = { lon: -64.7, lat: -30.78 }
+      mapa.casas.push([-64.6, -30.78])
+      mapa.inicio = { lon: 0, lat: 0 }
+    })
+    expect(errores).toHaveLength(3)
+    for (const error of errores) expect(error).toContain('queda fuera del mapa')
+  })
+})
+
+it('sumar un lugar es agregar una ficha, sus dos fotos y su dibujo', () => {
   const lugares = structuredClone(reales.lugares) as Ficha[]
   lugares.push({
     ...primera(lugares),
@@ -88,14 +140,21 @@ it('sumar un lugar es agregar una ficha y sus dos fotos', () => {
     orden: 99,
     foto: 'molino.jpg',
     fotoDanada: 'molino_rollo.jpg',
+    dibujo: { ...(primera(lugares).dibujo as Ficha), archivo: 'lugar-molino.png' },
   })
   const fotos = [...(reales.fotos ?? []), 'molino.jpg', 'molino_rollo.jpg']
-  expect(validarContenido({ ...reales, lugares, fotos }).lugares.at(-1)?.id).toBe('molino')
+  const dibujos = [...(reales.dibujos ?? []), 'lugar-molino.png']
+  expect(validarContenido({ ...reales, lugares, fotos, dibujos }).lugares.at(-1)?.id).toBe('molino')
 })
 
 it('ningún archivo de src nombra un lugar concreto', () => {
   const { lugares } = validarContenido(reales)
-  const prohibidos = lugares.flatMap((lugar) => [lugar.nombre, lugar.foto, lugar.fotoDanada])
+  const prohibidos = lugares.flatMap((lugar) => [
+    lugar.nombre,
+    lugar.foto,
+    lugar.fotoDanada,
+    lugar.dibujo.archivo,
+  ])
   const archivos = readdirSync('src', { recursive: true, withFileTypes: true }).filter((a) => a.isFile())
   for (const archivo of archivos) {
     const texto = readFileSync(join(archivo.parentPath, archivo.name), 'utf8')

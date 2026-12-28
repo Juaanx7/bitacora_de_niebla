@@ -5,7 +5,11 @@ import { validarContenido } from './validar'
 
 export type * from './tipos'
 
-/** Las fotos no se controlan acá, porque el navegador no puede listar la carpeta: lo hace la compilación. */
+/**
+ * Las fotos, los dibujos y los recorridos no se controlan acá, porque el navegador no puede
+ * listar las carpetas y el mapa se descarga aparte: lo hace la compilación.
+ */
 export const contenido = validarContenido({ lugares, vecinos, textos })
 
 export const direccionDeFoto = (archivo: string) => `${import.meta.env.BASE_URL}fotos/${archivo}`
+export const direccionDeDibujo = (archivo: string) => `${import.meta.env.BASE_URL}dibujos/${archivo}`

@@ -1,3 +1,5 @@
+import { esCelda } from './niebla.ts'
+
 export const ESTADOS = ['pendiente', 'encontrado', 'revelado'] as const
 export type EstadoLugar = (typeof ESTADOS)[number]
 
@@ -28,6 +30,8 @@ export interface Partida {
   readonly vecinosHablados: readonly string[]
   /** `null` mientras el personaje no se haya movido. */
   readonly posicion: Posicion | null
+  /** Celdas sin niebla de la cuadrícula de `niebla.ts`, sin repetir. */
+  readonly despejado: readonly number[]
   readonly finalVisto: boolean
 }
 
@@ -38,6 +42,7 @@ export type Accion =
   | { readonly tipo: 'revelarFoto'; readonly lugar: string }
   | { readonly tipo: 'hablarConVecino'; readonly vecino: string }
   | { readonly tipo: 'moverPersonaje'; readonly posicion: Posicion }
+  | { readonly tipo: 'despejar'; readonly celdas: readonly number[] }
   | { readonly tipo: 'verFinal' }
   | { readonly tipo: 'comenzarDeNuevo' }
 
@@ -48,6 +53,7 @@ export function crearPartida(idsDeLugares: readonly string[]): Partida {
     lugares: Object.fromEntries(idsDeLugares.map((id) => [id, 'pendiente' as const])),
     vecinosHablados: [],
     posicion: null,
+    despejado: [],
     finalVisto: false,
   }
 }
@@ -104,6 +110,14 @@ export function aplicar(partida: Partida, accion: Accion): Partida {
       if (!partida.personaje || !Number.isFinite(lon) || !Number.isFinite(lat)) return partida
       if (partida.posicion?.lon === lon && partida.posicion.lat === lat) return partida
       return { ...partida, posicion: { lon, lat } }
+    }
+
+    case 'despejar': {
+      if (!partida.personaje) return partida
+      const yaDespejado = new Set(partida.despejado)
+      const nuevas = new Set(accion.celdas.filter((c) => esCelda(c) && !yaDespejado.has(c)))
+      if (nuevas.size === 0) return partida
+      return { ...partida, despejado: [...partida.despejado, ...nuevas] }
     }
 
     case 'verFinal':

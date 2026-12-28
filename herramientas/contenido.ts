@@ -17,8 +17,10 @@ export function leerFuentes(raiz: string): Fuentes {
     lugares: leerJson(raiz, 'contenido/lugares.json'),
     vecinos: leerJson(raiz, 'contenido/vecinos.json'),
     textos: leerJson(raiz, 'contenido/textos.json'),
+    mapa: leerJson(raiz, 'contenido/mapa.json'),
     // Se compara contra la lista de archivos porque Windows no distingue mayúsculas y otros servidores sí.
     fotos: readdirSync(join(raiz, 'public/fotos')),
+    dibujos: readdirSync(join(raiz, 'public/dibujos')),
   }
 }
 

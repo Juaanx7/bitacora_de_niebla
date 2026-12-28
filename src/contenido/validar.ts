@@ -1,12 +1,33 @@
-import { CAMINOS } from '../reglas/index.ts'
-import { MOMENTOS, type Contenido, type Lugar, type Textos, type Vecino } from './tipos.ts'
+import { RADIO_DE_LLEGADA, RADIO_DE_SALUDO } from '../mundo/medidas.ts'
+import { distancia, enElMundo, proyectar } from '../mundo/proyeccion.ts'
+import { crearRed, partesSueltas, puntoMasCercano, redCaminable, type Red } from '../mundo/red.ts'
+import { APARIENCIAS, CAMINOS, type Posicion } from '../reglas/index.ts'
+import {
+  archivoDelPersonaje,
+  CLASES_DE_CALLE,
+  MOMENTOS,
+  TIPOS_DE_ROTULO,
+  type Contenido,
+  type Coordenada,
+  type Lugar,
+  type Mapa,
+  type Textos,
+  type Vecino,
+} from './tipos.ts'
+
+/** Cuánto pueden seguir las calles, el río y las casas más allá del borde del mundo. */
+const MARGEN_DEL_MUNDO = 100
 
 export interface Fuentes {
   readonly lugares: unknown
   readonly vecinos: unknown
   readonly textos: unknown
+  /** Sin el mapa no se controla que se llegue caminando a cada lugar y a cada vecino. */
+  readonly mapa?: unknown
   /** Nombres de los archivos de public/fotos. Sin esta lista no se controla que existan. */
   readonly fotos?: readonly string[]
+  /** Lo mismo, para public/dibujos. */
+  readonly dibujos?: readonly string[]
 }
 
 export class ErrorDeContenido extends Error {
@@ -113,9 +134,56 @@ class Revisor {
       this.falla(campo, `la foto "${nombre}" no existe en public/fotos`)
     }
   }
+
+  numeros(...campos: string[]) {
+    for (const campo of campos) this.exige(campo, Number.isFinite, 'un número')
+  }
+
+  dibujo(dibujos: readonly string[] | undefined) {
+    if (!this.exige('dibujo', esObjeto, 'un objeto con archivo, ancla y desplazamiento')) return
+    this.numeros('dibujo.ancla.x', 'dibujo.ancla.y')
+    this.numeros('dibujo.desplazamiento.x', 'dibujo.desplazamiento.y')
+    if (!this.exige('dibujo.archivo', esTexto, 'el nombre de un archivo')) return
+    const nombre = this.valor('dibujo.archivo') as string
+    if (dibujos && !dibujos.includes(nombre)) {
+      this.falla('dibujo.archivo', `el dibujo "${nombre}" no existe en public/dibujos`)
+    }
+  }
+
+  posicionEnElMundo(campo: string) {
+    this.posicion(campo)
+    const valor = this.valor(campo)
+    if (esPosicion(valor) && !enElMundo(proyectar(valor))) this.falla(campo, 'queda fuera del mapa')
+  }
+
+  coordenadas(campo: string, minimo: number, margen = 0) {
+    const cumple = (v: unknown) => Array.isArray(v) && v.length >= minimo && v.every(esCoordenada)
+    if (!this.exige(campo, cumple, `una lista de ${minimo} o más pares [longitud, latitud]`)) return
+    for (const [lon, lat] of this.valor(campo) as Coordenada[]) {
+      if (enElMundo(proyectar({ lon, lat }), margen)) continue
+      this.falla(campo, `la coordenada [${lon}, ${lat}] queda fuera del mapa`)
+    }
+  }
+
+  /** Controla que haya una calle a `radio` unidades o menos. */
+  alcanzable(campo: string, red: Red, radio: number) {
+    const valor = this.valor(campo)
+    if (!esPosicion(valor)) return
+    const punto = proyectar(valor)
+    const lejos = distancia(punto, puntoMasCercano(red, punto))
+    if (lejos <= radio) return
+    this.falla(
+      campo,
+      `no se puede llegar caminando: la calle más cercana está a ${Math.round(lejos)} unidades y el máximo es ${radio}`,
+    )
+  }
 }
 
 const esTexto = (valor: unknown) => typeof valor === 'string' && valor.trim() !== ''
+const esPosicion = (valor: unknown): valor is Posicion =>
+  esObjeto(valor) && Number.isFinite(valor.lon) && Number.isFinite(valor.lat)
+const esCoordenada = (valor: unknown) =>
+  Array.isArray(valor) && valor.length === 2 && valor.every(Number.isFinite)
 const entre = (minimo: number, maximo: number) => (valor: unknown) =>
   typeof valor === 'number' && valor >= minimo && valor <= maximo
 
@@ -152,21 +220,78 @@ function revisarFichas(
   })
 }
 
-/** Devuelve el contenido con tipos, o lanza un `ErrorDeContenido` con todos los problemas juntos. */
-export function validarContenido({ lugares, vecinos, textos, fotos }: Fuentes): Contenido {
+/** Anota los problemas del mapa y devuelve la red de calles si se la pudo armar. */
+function revisarMapa(datos: unknown, errores: string[]): Red | null {
+  const archivo = 'contenido/mapa.json'
+  if (!esObjeto(datos)) {
+    errores.push(`${archivo}: tiene que ser un objeto`)
+    return null
+  }
+  const antes = errores.length
+  const r = new Revisor(datos, archivo, errores)
+  r.texto('creditos', 'plaza.nombre')
+  r.posicionEnElMundo('inicio')
+  r.coordenadas('plaza.esquinas', 3)
+  r.coordenadas('casas', 0, MARGEN_DEL_MUNDO)
+  revisarFichas(datos.rotulos, `${archivo}, rotulos`, errores, [], (rotulo) => {
+    rotulo.texto('texto')
+    rotulo.unoDe('tipo', TIPOS_DE_ROTULO)
+    rotulo.posicionEnElMundo('posicion')
+    rotulo.numeros('giro')
+  })
+  const rio = Array.isArray(datos.rio) ? datos.rio.map((puntos: unknown) => ({ puntos })) : null
+  revisarFichas(rio, `${archivo}, rio`, errores, [], (brazo) => {
+    brazo.coordenadas('puntos', 2, MARGEN_DEL_MUNDO)
+  })
+  revisarFichas(datos.calles, `${archivo}, calles`, errores, [], (calle) => {
+    calle.unoDe('clase', CLASES_DE_CALLE)
+    calle.coordenadas('puntos', 2, MARGEN_DEL_MUNDO)
+  })
+  if (errores.length > antes) return null
+
+  const { calles } = datos as unknown as Mapa
+  const red = crearRed(calles)
+  const [principal] = partesSueltas(red)
+  const sueltas = calles.flatMap(({ puntos: [inicio] }, indice) => {
+    if (!inicio) return []
+    const { x, y } = proyectar({ lon: inicio[0], lat: inicio[1] })
+    const unida = [...(principal ?? [])].some((nodo) => nodo.x === x && nodo.y === y)
+    return unida ? [] : [indice + 1]
+  })
+  for (const numero of sueltas) {
+    errores.push(`${archivo}, calles, ficha ${numero}: está suelta, no comparte ningún vértice con el resto`)
+  }
+  return sueltas.length > 0 ? null : redCaminable(red)
+}
+
+/** Devuelve el mapa con tipos, o lanza un `ErrorDeContenido` con todos los problemas juntos. */
+export function validarMapa(datos: unknown): Mapa {
   const errores: string[] = []
+  revisarMapa(datos, errores)
+  if (errores.length > 0) throw new ErrorDeContenido(errores)
+  return datos as Mapa
+}
+
+/** Devuelve el contenido con tipos, o lanza un `ErrorDeContenido` con todos los problemas juntos. */
+export function validarContenido(fuentes: Fuentes): Contenido {
+  const { lugares, vecinos, textos, mapa, fotos, dibujos } = fuentes
+  const errores: string[] = []
+  const red = mapa === undefined ? null : revisarMapa(mapa, errores)
 
   revisarFichas(lugares, 'contenido/lugares.json', errores, ['id', 'orden'], (r) => {
     r.id()
     r.entero('orden')
     r.texto('nombre', 'pista', 'pieDeFoto', 'relato')
-    r.posicion('posicion')
-    r.posicion('llegada')
+    r.posicionEnElMundo('posicion')
+    r.posicionEnElMundo('llegada')
+    if (red) r.alcanzable('llegada', red, RADIO_DE_LLEGADA)
     r.unoDe('momento', MOMENTOS)
     r.texto('toma.hora', 'toma.lente', 'toma.apertura', 'toma.velocidad', 'toma.iso')
     r.foto('foto', fotos)
     r.foto('fotoDanada', fotos)
     r.enlace('enlace')
+    r.dibujo(dibujos)
+    r.numeros('dibujo.rotuloY')
   })
 
   const ids = new Set(
@@ -175,7 +300,9 @@ export function validarContenido({ lugares, vecinos, textos, fotos }: Fuentes): 
   revisarFichas(vecinos, 'contenido/vecinos.json', errores, ['id'], (r) => {
     r.id()
     r.texto('nombre')
-    r.posicion('posicion')
+    r.posicionEnElMundo('posicion')
+    if (red) r.alcanzable('posicion', red, RADIO_DE_SALUDO)
+    r.dibujo(dibujos)
     r.textos('dialogo')
     const pistas = r.valor('pistas')
     if (!esObjeto(pistas)) {
@@ -187,6 +314,13 @@ export function validarContenido({ lugares, vecinos, textos, fotos }: Fuentes): 
       r.texto(`pistas.${lugar}`)
     }
   })
+
+  for (const apariencia of APARIENCIAS) {
+    const archivo = archivoDelPersonaje(apariencia)
+    if (dibujos && !dibujos.includes(archivo)) {
+      errores.push(`public/dibujos: falta "${archivo}", la hoja del personaje`)
+    }
+  }
 
   if (esObjeto(textos)) {
     const archivo = 'contenido/textos.json'

@@ -16,6 +16,17 @@
       "puente": "Miralo desde el agua, no de arriba.",
       "pasarela": "Mejor de noche, con estrellas.",
       "domo": "Cruzá y seguí la costa hasta antes de la curva."
+    },
+    "dibujo": {
+      "archivo": "vecino-anselmo.png",
+      "ancla": {
+        "x": 49,
+        "y": 154
+      },
+      "desplazamiento": {
+        "x": 0,
+        "y": 12
+      }
     }
   },
   {
@@ -32,6 +43,17 @@
     ],
     "pistas": {
       "cordoba": "Primera cuadra, el árbol grande, mirando al sol."
+    },
+    "dibujo": {
+      "archivo": "vecino-elvira.png",
+      "ancla": {
+        "x": 41,
+        "y": 155
+      },
+      "desplazamiento": {
+        "x": 62,
+        "y": -14
+      }
     }
   },
   {
@@ -48,6 +70,17 @@
     ],
     "pistas": {
       "camino": "Seguí las curvas y frená cuando el pueblo entre en una mano."
+    },
+    "dibujo": {
+      "archivo": "vecino-lucho.png",
+      "ancla": {
+        "x": 91,
+        "y": 150
+      },
+      "desplazamiento": {
+        "x": 0,
+        "y": 0
+      }
     }
   }
 ]

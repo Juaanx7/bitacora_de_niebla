@@ -1,7 +1,9 @@
-import type { Camino, Posicion } from '../reglas'
+import type { Apariencia, Camino, Posicion } from '../reglas'
 
 export const MOMENTOS = ['mañana', 'tarde', 'atardecer', 'noche'] as const
 export type Momento = (typeof MOMENTOS)[number]
+
+export const archivoDelPersonaje = (apariencia: Apariencia) => `personaje-${apariencia}.png`
 
 export interface Toma {
   readonly hora: string
@@ -9,6 +11,25 @@ export interface Toma {
   readonly apertura: string
   readonly velocidad: string
   readonly iso: string
+}
+
+export interface Medida {
+  readonly x: number
+  readonly y: number
+}
+
+export interface Dibujo {
+  /** Nombre del archivo en public/dibujos, a 2 píxeles por unidad de mapa. */
+  readonly archivo: string
+  /** Píxel del dibujo que se apoya en el suelo. */
+  readonly ancla: Medida
+  /** Corrimiento respecto de `posicion`, en unidades de mapa. */
+  readonly desplazamiento: Medida
+}
+
+export interface DibujoDeLugar extends Dibujo {
+  /** Altura del cartel con el nombre, medida desde el ancla. */
+  readonly rotuloY: number
 }
 
 export interface Lugar {
@@ -25,6 +46,7 @@ export interface Lugar {
   readonly foto: string
   readonly fotoDanada: string
   readonly enlace: string
+  readonly dibujo: DibujoDeLugar
 }
 
 export interface Vecino {
@@ -34,6 +56,39 @@ export interface Vecino {
   readonly dialogo: readonly string[]
   /** Id del lugar → pista. */
   readonly pistas: Readonly<Record<string, string>>
+  readonly dibujo: Dibujo
+}
+
+export const CLASES_DE_CALLE = ['sendero', 'calle', 'avenida'] as const
+export type ClaseDeCalle = (typeof CLASES_DE_CALLE)[number]
+
+export const TIPOS_DE_ROTULO = ['calle', 'rio', 'salida'] as const
+export type TipoDeRotulo = (typeof TIPOS_DE_ROTULO)[number]
+
+/** Longitud y latitud, en ese orden. */
+export type Coordenada = readonly [lon: number, lat: number]
+
+export interface Calle {
+  readonly clase: ClaseDeCalle
+  readonly puntos: readonly Coordenada[]
+}
+
+export interface Rotulo {
+  readonly texto: string
+  readonly tipo: TipoDeRotulo
+  readonly posicion: Posicion
+  /** En radianes. */
+  readonly giro: number
+}
+
+export interface Mapa {
+  readonly creditos: string
+  readonly inicio: Posicion
+  readonly plaza: { readonly nombre: string; readonly esquinas: readonly Coordenada[] }
+  readonly calles: readonly Calle[]
+  readonly rio: readonly (readonly Coordenada[])[]
+  readonly casas: readonly Coordenada[]
+  readonly rotulos: readonly Rotulo[]
 }
 
 export interface TextoCamino {

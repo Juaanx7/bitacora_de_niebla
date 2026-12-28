@@ -39,7 +39,7 @@ export function Final({ contenido, alVolver, alComenzarDeNuevo }: Props) {
         </p>
         <div className="botonera">
           <button type="button" onClick={alVolver}>
-            Volver al rollo
+            Volver al mapa
           </button>
           <button
             type="button"
@@ -62,7 +62,7 @@ export function Final({ contenido, alVolver, alComenzarDeNuevo }: Props) {
           }}
         >
           <h2 id="titulo-confirmar">¿Comenzar de nuevo?</h2>
-          <p>Se borran tu personaje y todas las fotos reveladas. No se puede deshacer.</p>
+          <p>Se borran tu personaje, lo que recorriste y todas las fotos reveladas. No se puede deshacer.</p>
           <div className="botonera">
             <button
               type="button"
