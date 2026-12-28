@@ -1,0 +1,164 @@
+[
+  {
+    "id": "iglesia",
+    "orden": 1,
+    "nombre": "La iglesia",
+    "posicion": {
+      "lon": -64.63615,
+      "lat": -30.78338
+    },
+    "llegada": {
+      "lon": -64.6362,
+      "lat": -30.78338
+    },
+    "momento": "atardecer",
+    "pista": "Frente a la plaza, una cruz de hierro espera que el cielo se prenda fuego.",
+    "pieDeFoto": "volviendo de las sierras",
+    "relato": "Volvía de una salida por las sierras, con la cámara ya casi guardada. Levanté la vista y el cielo ardía atrás de la cruz. Esta foto salió casi sin querer.",
+    "toma": {
+      "hora": "20:28",
+      "lente": "37 mm",
+      "apertura": "f/4",
+      "velocidad": "1/250 s",
+      "iso": "800"
+    },
+    "foto": "iglesia.jpg",
+    "fotoDanada": "iglesia_rollo.jpg",
+    "enlace": "https://www.instagram.com/juanacostaph/"
+  },
+  {
+    "id": "puente",
+    "orden": 2,
+    "nombre": "El puente nuevo",
+    "posicion": {
+      "lon": -64.6361,
+      "lat": -30.7812
+    },
+    "llegada": {
+      "lon": -64.6361,
+      "lat": -30.7812
+    },
+    "momento": "tarde",
+    "pista": "Todos lo cruzan por arriba. Buscá el puente naranja, pero miralo desde el agua.",
+    "pieDeFoto": "desde abajo de la pasarela",
+    "relato": "Es uno de los rincones más conocidos del pueblo, pero casi nadie lo mira desde acá. Me metí abajo de la pasarela y el río San Marcos hizo de camino hasta el puente.",
+    "toma": {
+      "hora": "19:38",
+      "lente": "28 mm",
+      "apertura": "f/5.6",
+      "velocidad": "1/250 s",
+      "iso": "800"
+    },
+    "foto": "puente.jpg",
+    "fotoDanada": "puente_rollo.jpg",
+    "enlace": "https://www.instagram.com/juanacostaph/"
+  },
+  {
+    "id": "pasarela",
+    "orden": 3,
+    "nombre": "La pasarela",
+    "posicion": {
+      "lon": -64.635,
+      "lat": -30.7811
+    },
+    "llegada": {
+      "lon": -64.635,
+      "lat": -30.7811
+    },
+    "momento": "noche",
+    "pista": "Un arco para cruzar a pie. De día es un puente, de noche sostiene las estrellas.",
+    "pieDeFoto": "mi primera noche de estrellas",
+    "relato": "Fue la primera vez que probé la astrofotografía. Veinte segundos con el obturador abierto, el río en silencio y la pasarela debajo de todo ese cielo.",
+    "toma": {
+      "hora": "21:09",
+      "lente": "28 mm",
+      "apertura": "f/3.5",
+      "velocidad": "20 s",
+      "iso": "1600"
+    },
+    "foto": "pasarela.jpg",
+    "fotoDanada": "pasarela_rollo.jpg",
+    "enlace": "https://www.instagram.com/juanacostaph/"
+  },
+  {
+    "id": "cordoba",
+    "orden": 4,
+    "nombre": "Calle Córdoba",
+    "posicion": {
+      "lon": -64.638,
+      "lat": -30.7824
+    },
+    "llegada": {
+      "lon": -64.638,
+      "lat": -30.7824
+    },
+    "momento": "atardecer",
+    "pista": "Una calle de tierra con nombre de provincia. Al atardecer, alguien vuelve en bicicleta bajo un árbol enorme.",
+    "pieDeFoto": "la encontré sin buscarla",
+    "relato": "Buscaba una foto para una muestra y no aparecía. Entonces el sol bajó justo al final de la calle, y alguien cruzó la luz en bicicleta.",
+    "toma": {
+      "hora": "18:42",
+      "lente": "28 mm",
+      "apertura": "f/4.5",
+      "velocidad": "1/640 s",
+      "iso": "200"
+    },
+    "foto": "cordoba.jpg",
+    "fotoDanada": "cordoba_rollo.jpg",
+    "enlace": "https://www.instagram.com/juanacostaph/"
+  },
+  {
+    "id": "domo",
+    "orden": 5,
+    "nombre": "El domo",
+    "posicion": {
+      "lon": -64.6311,
+      "lat": -30.78023
+    },
+    "llegada": {
+      "lon": -64.63223,
+      "lat": -30.77995
+    },
+    "momento": "tarde",
+    "pista": "Cruzá la pasarela y seguí el río hacia las sierras. Antes de la primera curva hay una casa redonda hecha de triángulos y dos caballos que no se apuran.",
+    "pieDeFoto": "caballos en la costa",
+    "relato": "El sendero de la costa siempre termina regalando algo. Esa tarde fueron dos caballos pastando frente al domo, como si fuera su casa.",
+    "toma": {
+      "hora": "20:03",
+      "lente": "64 mm",
+      "apertura": "f/5.6",
+      "velocidad": "1/400 s",
+      "iso": "800"
+    },
+    "foto": "domo.jpg",
+    "fotoDanada": "domo_rollo.jpg",
+    "enlace": "https://www.instagram.com/juanacostaph/"
+  },
+  {
+    "id": "camino",
+    "orden": 6,
+    "nombre": "El camino de las sierras",
+    "posicion": {
+      "lon": -64.62843,
+      "lat": -30.7944
+    },
+    "llegada": {
+      "lon": -64.62843,
+      "lat": -30.7944
+    },
+    "momento": "atardecer",
+    "pista": "Tomá el camino que sube en curvas hacia Capilla del Monte. Cuando el pueblo entre en una mano, frená.",
+    "pieDeFoto": "todo San Marcos, allá abajo",
+    "relato": "Desde acá arriba San Marcos se vuelve chiquito y el atardecer enorme. Un lugar hermoso para frenar y esperar la última luz.",
+    "toma": {
+      "hora": "18:00",
+      "lente": "70 mm",
+      "apertura": "f/8",
+      "velocidad": "1/800 s",
+      "iso": "250"
+    },
+    "foto": "camino.jpg",
+    "fotoDanada": "camino_rollo.jpg",
+    "enlace": "https://www.instagram.com/juanacostaph/"
+  }
+]

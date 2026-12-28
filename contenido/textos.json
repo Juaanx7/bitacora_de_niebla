@@ -1,0 +1,41 @@
+{
+  "titulo": "Bitácora de Niebla",
+  "zona": "San Marcos Sierras",
+  "intro": {
+    "llegada": "Una mañana de niebla llegás a la plaza de San Marcos Sierras. En un banco, alguien dejó una cámara vieja y una nota.",
+    "nota": [
+      "Si encontraste esta cámara, ya sos parte de la historia.",
+      "El rollo quedó a medio usar y la humedad se llevó casi todo. Son seis lugares de este pueblo que quiero mucho.",
+      "¿Te animás a volver a sacarlas? No hay apuro. Caminá, preguntá y esperá la luz."
+    ],
+    "firma": "Un fotógrafo del pueblo"
+  },
+  "caminos": [
+    {
+      "id": "sociable",
+      "nombre": "Sociable",
+      "descripcion": "Le gusta hablar con la gente y preguntar.",
+      "ayuda": "Los vecinos le dan más datos."
+    },
+    {
+      "id": "aventurero",
+      "nombre": "Aventurero",
+      "descripcion": "Explora por su cuenta.",
+      "ayuda": "Ve huellas y encuentra cosas ocultas."
+    },
+    {
+      "id": "observador",
+      "nombre": "Observador",
+      "descripcion": "Mira el cielo y la luz.",
+      "ayuda": "Nota señales del clima y del momento justo."
+    }
+  ],
+  "final": {
+    "titulo": "El rollo está completo",
+    "autor": "Juan Acosta Quiñones",
+    "bio": "Empecé con la fotografía casi sin querer, buscando algo que todavía no sabía nombrar. Aprendí volviendo al mismo lugar hasta entender la luz. Comparto estas fotos porque quiero que quienes las vean sientan algo de eso mismo. Esta es mi historia con San Marcos Sierras.",
+    "instagram": "https://www.instagram.com/juanacostaph/",
+    "youtube": "https://www.youtube.com/@juan.acosta7",
+    "creditoMapa": "Mapa basado en datos de © OpenStreetMap contributors y Overture Maps"
+  }
+}

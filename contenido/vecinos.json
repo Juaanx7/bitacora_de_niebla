@@ -1,0 +1,53 @@
+[
+  {
+    "id": "anselmo",
+    "nombre": "Anselmo",
+    "posicion": {
+      "lon": -64.63565,
+      "lat": -30.78155
+    },
+    "dialogo": [
+      "¡Buenas! Hace años que tomo mate acá, al lado del río. ¿Y esa cámara?",
+      "Por esta zona hay tres fotos lindas. Una es el puente nuevo: todos lo miran de arriba, pero desde el agua es otra cosa.",
+      "La pasarela guardala para la noche. Se llena de estrellas.",
+      "Y si la cruzás y seguís la costa, antes de la primera curva vas a ver una casa redonda. Siempre hay caballos."
+    ],
+    "pistas": {
+      "puente": "Miralo desde el agua, no de arriba.",
+      "pasarela": "Mejor de noche, con estrellas.",
+      "domo": "Cruzá y seguí la costa hasta antes de la curva."
+    }
+  },
+  {
+    "id": "elvira",
+    "nombre": "Elvira",
+    "posicion": {
+      "lon": -64.63598,
+      "lat": -30.78312
+    },
+    "dialogo": [
+      "¡Ay, qué cámara más linda! Mi hermano tenía una igual.",
+      "A la tardecita, cuando baja el sol, pasa siempre un nene en bici por la calle Córdoba.",
+      "Es acá nomás, en la primera cuadra. Buscá el árbol grande y mirá para donde se pone el sol."
+    ],
+    "pistas": {
+      "cordoba": "Primera cuadra, el árbol grande, mirando al sol."
+    }
+  },
+  {
+    "id": "lucho",
+    "nombre": "Lucho",
+    "posicion": {
+      "lon": -64.6324,
+      "lat": -30.78985
+    },
+    "dialogo": [
+      "¡Uf, qué subida! Salí a entrenar por el camino a Capilla del Monte.",
+      "Si seguís las curvas, hay una donde el pueblo entero te entra en una mano.",
+      "Frená ahí cuando cae el sol. Yo siempre paro, y no es solo por cansancio."
+    ],
+    "pistas": {
+      "camino": "Seguí las curvas y frená cuando el pueblo entre en una mano."
+    }
+  }
+]
