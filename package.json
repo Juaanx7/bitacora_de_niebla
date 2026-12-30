@@ -11,6 +11,7 @@
     "dev:red": "vite --host",
     "build": "npm run tipos && vite build",
     "preview": "vite preview",
+    "preview:red": "vite build && vite preview --host",
     "tipos": "tsc -b",
     "lint": "eslint .",
     "test": "vitest run",

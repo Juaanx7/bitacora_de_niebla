@@ -35,7 +35,7 @@ export function Rollo({ contenido, partida, personaje, hacer, alVolver, alVerFin
         </strong>
       </p>
 
-      <button type="button" className="volver" onClick={alVolver}>
+      <button type="button" onClick={alVolver}>
         Volver al mapa
       </button>
 

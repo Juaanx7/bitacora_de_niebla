@@ -5,7 +5,14 @@ import { validarContenido, validarMapa } from '../src/contenido/validar'
 import { limitarCentro, limitesDeEscala } from '../src/mundo/camara'
 import { avanzar, pasoCerca, quieto, tomarRuta, type Caminante } from '../src/mundo/caminata'
 import { ANCHO_DE_CALLE, ANCHO_DEL_RIO, RADIO_DE_LLEGADA, RADIO_DE_SALUDO } from '../src/mundo/medidas'
-import { celdasDelCirculo, Mascara, pieDelDibujo, type Dibujado } from '../src/mundo/niebla'
+import {
+  celdasDelCirculo,
+  COLUMNAS,
+  FILAS,
+  Mascara,
+  pieDelDibujo,
+  type Dibujado,
+} from '../src/mundo/niebla'
 import { crearPaisaje, pisa, silueta } from '../src/mundo/paisaje'
 import { ALTO, ANCHO, desproyectar, distancia, proyectar, type Punto } from '../src/mundo/proyeccion'
 import {
@@ -18,6 +25,7 @@ import {
   redCaminable,
   rutaHaciaElCruce,
 } from '../src/mundo/red'
+import { Resolucion } from '../src/mundo/resolucion'
 import { celdaDe } from '../src/reglas'
 
 const fuentes = leerFuentes(process.cwd())
@@ -37,6 +45,55 @@ const redDe = (...calles: [x: number, y: number][][]) =>
     })),
   )
 const redondo = ({ x, y }: Punto) => ({ x: Math.round(x), y: Math.round(y) })
+
+/** El cálculo de referencia: rehace toda la máscara cada vez, sin guardar nada. */
+class MascaraEntera {
+  readonly valores = new Uint8Array(COLUMNAS * FILAS)
+  readonly actuales = new Float32Array(COLUMNAS * FILAS)
+  metas = new Float32Array(COLUMNAS * FILAS)
+  private readonly despejadas = new Set<number>()
+  private readonly celdas = Array.from({ length: COLUMNAS * FILAS }, (_, i) =>
+    celdaDe(desproyectar({ x: ((i % COLUMNAS) + 0.5) * 20, y: (Math.floor(i / COLUMNAS) + 0.5) * 20 })),
+  )
+  private quieta = true
+
+  abrir(celdas: readonly number[]) {
+    const nuevas = celdas.filter((celda) => !this.despejadas.has(celda))
+    if (nuevas.length === 0) return nuevas
+    for (const celda of nuevas) this.despejadas.add(celda)
+    let metas = Float32Array.from(this.celdas, (celda) => (this.despejadas.has(celda ?? -1) ? 255 : 0))
+    for (let i = 0; i < 3; i++) metas = this.desenfocar(this.desenfocar(metas, 1, 0), 0, 1)
+    this.metas = metas
+    this.quieta = false
+    return nuevas
+  }
+
+  mover(milisegundos: number, deUnaVez: boolean) {
+    if (this.quieta) return false
+    const parte = deUnaVez ? 1 : 1 - Math.exp(-milisegundos / 260)
+    this.quieta = true
+    this.metas.forEach((meta, i) => {
+      const actual = this.actuales[i] ?? 0
+      const nuevo = Math.abs(meta - actual) < 0.5 ? meta : actual + (meta - actual) * parte
+      this.actuales[i] = this.valores[i] = nuevo
+      if (nuevo !== meta) this.quieta = false
+    })
+    return true
+  }
+
+  private desenfocar(origen: Float32Array, dx: number, dy: number) {
+    const acotar = (valor: number, total: number) => Math.max(0, Math.min(total - 1, valor))
+    return origen.map((_, i) => {
+      let suma = 0
+      for (let k = -2; k <= 2; k++) {
+        const x = acotar((i % COLUMNAS) + k * dx, COLUMNAS)
+        const y = acotar(Math.floor(i / COLUMNAS) + k * dy, FILAS)
+        suma += origen[y * COLUMNAS + x] ?? 0
+      }
+      return suma / 5
+    })
+  }
+}
 
 function caminarHastaElFinal(caminante: Caminante, paso = 5) {
   const huella: Punto[] = [caminante.punto]
@@ -249,6 +306,114 @@ describe('niebla', () => {
     expect(borde).toBeGreaterThan(0.2)
     expect(borde).toBeLessThan(0.8)
     expect(mascara.mover(16, false)).toBe(false)
+  })
+
+  it('recalcular solo lo que cambia da exactamente lo mismo que recalcular todo', () => {
+    const mascara = new Mascara()
+    const entera = new MascaraEntera()
+    // Byte por byte: con miles de valores, `toEqual` tarda demasiado.
+    const iguales = (a: ArrayBufferView, b: ArrayBufferView) =>
+      Buffer.from(a.buffer).equals(Buffer.from(b.buffer))
+    const comparar = () => {
+      expect(iguales(mascara['metas'], entera.metas)).toBe(true)
+      expect(iguales(mascara['actuales'], entera.actuales)).toBe(true)
+      expect(iguales(mascara.valores, entera.valores)).toBe(true)
+    }
+    const abrir = (punto: Punto, radio: number) => {
+      const celdas = celdasDelCirculo(punto, radio)
+      expect(mascara.abrir(celdas)).toEqual(entera.abrir(celdas))
+    }
+    const mover = (milisegundos: number, deUnaVez = false) => {
+      expect(mascara.mover(milisegundos, deUnaVez)).toBe(entera.mover(milisegundos, deUnaVez))
+    }
+
+    // Como al empezar, y también contra los bordes y las esquinas del mundo.
+    abrir(proyectar(mapa.inicio), 350)
+    mover(0, true)
+    comparar()
+    for (const x of [0, ANCHO]) for (const y of [0, ALTO / 2, ALTO]) abrir({ x, y }, 150)
+    mover(16)
+    comparar()
+
+    // Un paseo por todos los lugares, con cuadros parejos y otros lentos, sin esperar a que termine de abrirse.
+    let caminante = quieto(inicio)
+    let cuadro = 0
+    for (const { llegada } of lugares) {
+      const ruta = buscarCamino(caminante.punto, puntoMasCercano(red, proyectar(llegada)))
+      caminante = tomarRuta(caminante, ruta ?? [])
+      while (caminante.ruta.length > 0) {
+        caminante = avanzar(caminante, 16).caminante
+        abrir(caminante.punto, 235)
+        for (let i = 0; i < 3; i++) mover(++cuadro % 40 === 0 ? 90 : 16.7)
+        if (cuadro % 5 === 0) comparar()
+      }
+      abrir(caminante.punto, 350)
+    }
+    for (let i = 0; i < 200; i++) mover(16.7)
+    comparar()
+    expect(mascara.mover(16.7, false)).toBe(false)
+  }, 30_000)
+})
+
+describe('resolución que se adapta', () => {
+  /** Camina un rato con cuadros de una duración fija y devuelve cuántas veces cambió. */
+  const caminar = (resolucion: Resolucion, duracion: number, segundos = 3, puntos = 3) => {
+    let cambios = 0
+    for (let t = 0; t < segundos * 1000; t += duracion) {
+      if (resolucion.anotar(duracion, puntos)) cambios++
+    }
+    return cambios
+  }
+
+  it('baja de a un nivel mientras sirva, no pasa del mínimo y no vuelve a subir', () => {
+    const resolucion = new Resolucion()
+    expect(resolucion.enUso(3)).toBe(2)
+    expect(caminar(resolucion, 16.7, 20)).toBe(0)
+    expect(caminar(resolucion, 40)).toBe(1)
+    expect(resolucion.enUso(3)).toBe(1.5)
+    expect(caminar(resolucion, 28)).toBe(1)
+    expect(resolucion.enUso(3)).toBe(1.25)
+    expect(caminar(resolucion, 22, 20)).toBe(0)
+    expect(caminar(resolucion, 16.7, 20)).toBe(0)
+    expect(resolucion.enUso(3)).toBe(1.25)
+  })
+
+  it('si bajar no mejora, como en bajo consumo, vuelve y no prueba más', () => {
+    const resolucion = new Resolucion()
+    expect(caminar(resolucion, 33.3)).toBe(1)
+    expect(caminar(resolucion, 33.3)).toBe(1)
+    expect(resolucion.enUso(3)).toBe(2)
+    expect(caminar(resolucion, 50, 30)).toBe(0)
+  })
+
+  it('si la segunda bajada no mejora, vuelve a la primera', () => {
+    const resolucion = new Resolucion()
+    caminar(resolucion, 40)
+    caminar(resolucion, 30)
+    expect(resolucion.enUso(3)).toBe(1.25)
+    caminar(resolucion, 30)
+    expect(resolucion.enUso(3)).toBe(1.5)
+  })
+
+  it('no cuenta lo que sigue a una pausa ni los tropiezos sueltos', () => {
+    const resolucion = new Resolucion()
+    for (let i = 0; i < 20; i++) {
+      resolucion.interrumpir()
+      expect(resolucion.anotar(5000, 3)).toBe(false)
+      expect(caminar(resolucion, 40, 1.8)).toBe(0)
+    }
+    resolucion.interrumpir()
+    for (let i = 0; i < 20; i++) {
+      expect(caminar(resolucion, 16.7, 2)).toBe(0)
+      expect(resolucion.anotar(400, 3)).toBe(false)
+    }
+    expect(resolucion.enUso(3)).toBe(2)
+  })
+
+  it('en una pantalla común no hay nada que bajar', () => {
+    const resolucion = new Resolucion()
+    expect(caminar(resolucion, 40, 20, 1)).toBe(0)
+    expect(resolucion.enUso(1)).toBe(1)
   })
 })
 

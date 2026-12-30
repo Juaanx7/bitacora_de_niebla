@@ -32,9 +32,10 @@ ESLint hace cumplir los límites de `reglas`, de `mundo` y del almacenamiento.
 - `Mapa.tsx` lo carga con `import('../mundo')` y habla con él así: `actualizar(partida)` y `ordenar(orden)` hacia adentro, `alOcurrir(suceso)` hacia afuera. El mundo no cambia la partida: avisa, y la pantalla aplica las acciones.
 - Al ir al rollo, el mapa queda oculto y en pausa, no se destruye.
 - **Coordenadas:** la partida y las fichas guardan solo longitud y latitud. `proyeccion.ts` las pasa a unidades de mapa (2700 × 2420), que no se guardan nunca. Radios, velocidad y anchos de calle están en `medidas.ts`.
-- **Lógica sin dibujo**, con pruebas en `pruebas/mundo.test.ts`: `proyeccion`, `red` (calles y rutas), `caminata`, `niebla`, `paisaje` (qué va dónde, con semilla fija) y `camara`. El resto pinta.
+- **Lógica sin dibujo**, con pruebas en `pruebas/mundo.test.ts`: `proyeccion`, `red` (calles y rutas), `caminata`, `niebla`, `paisaje` (qué va dónde, con semilla fija), `camara` y `resolucion`. El resto pinta.
 - **Capas**, de abajo hacia arriba: suelo (se pinta una vez, en baldosas), rótulos, figuras ordenadas por altura, niebla y carteles.
 - **Niebla:** `despejado` es una lista de celdas de una grilla geográfica fija (`src/reglas/niebla.ts`). Cambiar esa grilla rompe las partidas guardadas.
+- **Fluidez:** nada se sube a la placa ni se recalcula entero mientras se camina. `llenarLaPlaca` sube todas las texturas al preparar, y `Mascara` rehace solo la zona que cambia. `resolucion.ts` baja de 2 a 1,5 o 1,25 píxeles por punto si los cuadros tardan, y vuelve atrás si no sirvió. Con `?medir` en la dirección aparece un medidor (`medidor.ts`), que sin eso no se carga.
 - Se camina solo por la parte de las calles que queda dentro del mundo. `mapa.json` trae algunas que siguen hasta 85 unidades más allá.
 - En «Ver todo el mapa» no se dibujan los lugares pendientes, aunque su niebla esté abierta.
 
@@ -43,11 +44,11 @@ ESLint hace cumplir los límites de `reglas`, de `mundo` y del almacenamiento.
 - **Sumar un lugar:** una ficha en `contenido/lugares.json`, sus dos fotos en `public/fotos/` y su dibujo en `public/dibujos/`. `llegada` tiene que quedar sobre una calle caminable. Ningún archivo de `src/` nombra un lugar ni supone cuántos hay. El `id` no se cambia después de publicar, porque las partidas guardadas lo usan.
 - **Acciones:** `aplicar(partida, accion)` devuelve la misma referencia si la acción está repetida, es inválida o llega fuera de orden. Por eso `===` alcanza para saber si hubo un cambio.
 - **Cambiar la forma de la partida:** subir `VERSION_ACTUAL` en `src/progreso/formato.ts`, agregar la conversión en `CONVERSIONES` y ajustar `esPartida`. Hoy es la 2.
-- **Estilo:** bosque `#26382f`, noche `#1d3345`, papel `#f8efdb`, carpa `#ea6f2b`. El naranja es solo para lo que se puede tocar o descubrir. Todo tiene que andar a 360 px y con teclado; controles de 44 px o más y foco visible.
+- **Estilo:** bosque `#26382f`, noche `#1d3345`, papel `#f8efdb`, carpa `#ea6f2b`. El naranja es solo para lo que se puede tocar o descubrir. Todo tiene que andar a 360 px y con teclado; controles de 44 px o más y foco visible. Las pantallas y los diálogos van centrados; solo el texto de los tres caminos va a la izquierda.
 
 ## Comandos
 
-- `npm run dev`: desarrollo. `npm run dev:red`: lo mismo, visible desde el celular en la misma red.
+- `npm run dev`: desarrollo. `npm run dev:red`: lo mismo, visible desde el celular en la misma red. `npm run preview:red`: la versión compilada, para juzgar la fluidez en el celular.
 - `npm run build`, `npm run tipos`, `npm run lint`, `npm test`, `npm run e2e`.
 - `npm run e2e` compila y usa el puerto 4173. En la PC de Juan las conexiones a localhost a veces se congelan 10 segundos, con cualquier servidor: por eso las esperas son largas. Una demora así no es del mapa.
 

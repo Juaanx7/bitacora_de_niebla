@@ -1,4 +1,12 @@
-import { CanvasSource, ImageSource, Texture } from 'pixi.js'
+import {
+  CanvasSource,
+  ImageSource,
+  Sprite,
+  Texture,
+  type Container,
+  type Renderer,
+  type WebGLRenderer,
+} from 'pixi.js'
 import type { Rotulo } from '../contenido/tipos.ts'
 import type { Punto } from './proyeccion.ts'
 
@@ -20,6 +28,17 @@ export async function cargarImagen(direccion: string): Promise<Texture> {
 export async function cargarLetra(): Promise<void> {
   // Si la tipografía falla, los carteles salen con la de reemplazo.
   await document.fonts.load(`700 20px ${LETRA}`).catch(() => [])
+}
+
+/** Sube a la placa de video las texturas de todo lo que hay en la capa, aunque todavía no se vea. */
+export function subirTexturas(renderizador: Renderer, capa: Container, otras: readonly Texture[] = []) {
+  const { texture: placa } = renderizador as WebGLRenderer
+  const subir = (parte: Container) => {
+    if (parte instanceof Sprite) placa.initSource(parte.texture.source)
+    parte.children.forEach(subir)
+  }
+  subir(capa)
+  for (const { source } of otras) placa.initSource(source)
 }
 
 /** Nitidez de lo que se pinta en lienzos: alcanza para el zoom máximo en pantallas de 2 píxeles por punto. */

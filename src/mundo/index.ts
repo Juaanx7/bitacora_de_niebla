@@ -32,6 +32,7 @@ import {
   RADIO_DE_SALUDO,
   VELOCIDAD,
 } from './medidas.ts'
+import type { Medidor } from './medidor.ts'
 import { celdasDelCirculo, centroDelDibujo, Mascara, pieDelDibujo, type Dibujado } from './niebla.ts'
 import { centroDeLaPlaza, crearPaisaje, type Rectangulo } from './paisaje.ts'
 import { crearPintor, PASTO } from './pintar.ts'
@@ -45,8 +46,9 @@ import {
   rutaHaciaElCruce,
   type Ruta,
 } from './red.ts'
+import { Resolucion } from './resolucion.ts'
 import { Suelo } from './suelo.ts'
-import { cargarImagen, cargarLetra, pintarRotulo } from './texturas.ts'
+import { cargarImagen, cargarLetra, pintarRotulo, subirTexturas } from './texturas.ts'
 
 /** Lo que pasa en el mundo y le interesa al resto del juego. */
 export type Suceso =
@@ -92,12 +94,14 @@ export interface Opciones {
   readonly alOcurrir: (suceso: Suceso) => void
 }
 
-const PIXELES_POR_PUNTO = 2
 /** Cada cuánto se avisa lo que hay que guardar mientras se camina, en milisegundos. */
 const ENTRE_AVISOS = 4000
 /** Cuánto se camina entre un claro y el siguiente. */
 const ENTRE_CLAROS = 16
 const PASO_DE_ZOOM = 1.25
+
+/** Es una sola para toda la visita: lo que se aprendió del dispositivo sirve si el mapa se vuelve a crear. */
+const resolucion = new Resolucion()
 
 /** Prepara el mapa dentro del contenedor. Falla si el dispositivo no lo puede mostrar. */
 export async function crearMundo(opciones: Opciones): Promise<Mundo> {
@@ -109,7 +113,7 @@ export async function crearMundo(opciones: Opciones): Promise<Mundo> {
     preference: ['webgl'],
     width: Math.max(1, contenedor.clientWidth),
     height: Math.max(1, contenedor.clientHeight),
-    resolution: Math.min(PIXELES_POR_PUNTO, window.devicePixelRatio || 1),
+    resolution: resolucion.enUso(window.devicePixelRatio),
     autoDensity: true,
     background: PASTO,
     autoStart: false,
@@ -180,6 +184,9 @@ class MundoEnMarcha implements Mundo {
 
   private pausado = false
   private destruido = false
+  /** El último tamaño pedido. El de PixiJS puede diferir en décimas, porque redondea a píxeles enteros. */
+  private medida: { readonly ancho: number; readonly alto: number }
+  private medidor: Medidor | null = null
   private readonly quietud = window.matchMedia('(prefers-reduced-motion: reduce)')
   private readonly observador: ResizeObserver
   private readonly control = new AbortController()
@@ -190,6 +197,7 @@ class MundoEnMarcha implements Mundo {
     this.app = app
     this.contenedor = contenedor
     this.alOcurrir = alOcurrir
+    this.medida = { ancho: contenedor.clientWidth, alto: contenedor.clientHeight }
 
     const { posicion } = partida
     const inicio = puntoMasCercano(this.red, proyectar(posicion ?? mapa.inicio))
@@ -261,14 +269,25 @@ class MundoEnMarcha implements Mundo {
       },
       { signal },
     )
-    // Si la placa de video pierde lo que tenía, PixiJS repone todo menos el suelo, que no se conserva.
-    canvas.addEventListener('webglcontextrestored', () => void this.suelo.preparar(), { signal })
+    // Si la placa de video pierde lo que tenía, hay que subir todo otra vez.
+    canvas.addEventListener('webglcontextrestored', () => void this.llenarLaPlaca(), { signal })
+  }
+
+  /** Sube todas las texturas de una vez: hacerlo cuando algo aparece entre la niebla traba la caminata. */
+  private async llenarLaPlaca() {
+    subirTexturas(this.app.renderer, this.escena, [this.huellas.textura])
+    await this.suelo.preparar()
   }
 
   async preparar() {
-    await this.suelo.preparar()
+    await this.llenarLaPlaca()
+    if (new URLSearchParams(window.location.search).has('medir')) {
+      const { Medidor } = await import('./medidor.ts')
+      if (!this.destruido) this.medidor = new Medidor(this.contenedor)
+    }
     if (this.destruido) return
-    this.app.ticker.add(({ deltaMS }) => {
+    this.app.ticker.add(({ deltaMS, elapsedMS }) => {
+      this.cuidarLaFluidez(elapsedMS)
       this.cuadro(deltaMS)
     })
     this.cuadro(0)
@@ -318,6 +337,7 @@ class MundoEnMarcha implements Mundo {
     this.observador.disconnect()
     this.dejarDeEscuchar()
     this.app.stop()
+    this.medidor?.destruir()
     this.suelo.destruir()
     this.bruma.destruir()
     this.huellas.destruir()
@@ -502,18 +522,33 @@ class MundoEnMarcha implements Mundo {
     const { clientWidth: ancho, clientHeight: alto } = this.contenedor
     // Mientras el mapa está escondido mide cero.
     if (ancho === 0 || alto === 0) return
-    const { ancho: antes, alto: altoAntes } = this.pantalla
-    if (ancho === antes && alto === altoAntes) return
-    this.app.renderer.resize(ancho, alto, Math.min(PIXELES_POR_PUNTO, window.devicePixelRatio || 1))
+    if (ancho === this.medida.ancho && alto === this.medida.alto) return
+    this.medida = { ancho, alto }
+    this.ajustarLienzo()
     this.escalaMeta = limitarEscala(this.escalaMeta, this.pantalla)
     this.vista = { ...this.vista, escala: this.verTodo ? escalaEntera(this.pantalla) : this.escalaMeta }
     this.cuadro(0)
     this.app.render()
   }
 
+  private ajustarLienzo() {
+    const { ancho, alto } = this.medida
+    this.app.renderer.resize(ancho, alto, resolucion.enUso(window.devicePixelRatio))
+    resolucion.interrumpir()
+  }
+
   // Cuadro a cuadro
 
+  /** Mira cuánto tardó el último cuadro y, si al caminar no alcanza, baja la resolución. */
+  private cuidarLaFluidez(milisegundos: number) {
+    this.medidor?.anotar(milisegundos, this.app.renderer.resolution)
+    if (this.caminante.ruta.length === 0) return
+    if (resolucion.anotar(milisegundos, window.devicePixelRatio)) this.ajustarLienzo()
+  }
+
   private ajustarPausa() {
+    resolucion.interrumpir()
+    this.medidor?.interrumpir()
     if (this.pausado || document.hidden) this.app.stop()
     else this.app.start()
   }

@@ -187,7 +187,7 @@ const SEPARACION = 15
 /** Los puntos que marcan el camino que falta. */
 export class Huellas {
   readonly capa = new Container()
-  private readonly textura = pintarHuella()
+  readonly textura = pintarHuella()
   private ruta: Ruta = []
   private puntos: { sprite: Sprite; falta: number }[] = []
 

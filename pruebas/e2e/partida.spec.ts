@@ -315,6 +315,37 @@ test('arrastrar y hacer zoom no hacen caminar, y recargar a mitad de camino no p
   expect(recorrido).toBeLessThan(700)
 })
 
+test('el medidor aparece solo si se lo pide, y todas las texturas se suben antes de caminar', async ({ page }) => {
+  await page.addInitScript(() => {
+    const subidas: number[] = []
+    Object.assign(window, { subidas })
+    for (const metodo of ['texImage2D', 'texStorage2D'] as const) {
+      const original = WebGL2RenderingContext.prototype[metodo] as (...datos: unknown[]) => void
+      WebGL2RenderingContext.prototype[metodo] = function (this: WebGL2RenderingContext, ...datos: unknown[]) {
+        subidas.push(datos.length)
+        original.apply(this, datos)
+      }
+    }
+  })
+  const subidas = () => page.evaluate(() => (window as unknown as { subidas: number[] }).subidas.length)
+  const pedidos: string[] = []
+  page.on('request', (pedido) => pedidos.push(pedido.url()))
+  await crearPersonaje(page)
+  await expect(page.locator('.medidor')).toHaveCount(0)
+  expect(pedidos.filter((url) => url.includes('medidor'))).toEqual([])
+
+  await page.goto('/?medir')
+  await expect(page.locator('.medidor')).toContainText(/cuadros por segundo[^]*Resolución: 2/)
+  await page.waitForTimeout(500)
+  const alEmpezar = await subidas()
+  const lugar = lugares[0]
+  if (!lugar) throw new Error('hace falta un lugar')
+  await caminarHasta(page, lugar.llegada, RADIO_DE_LLEGADA)
+  // La niebla se actualiza sobre su textura; ninguna otra se crea ni se vuelve a subir.
+  const nuevas = (await subidas()) - alEmpezar
+  expect(nuevas).toBe(0)
+})
+
 test('sin permiso para guardar se juega igual y se avisa una sola vez', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', {
