@@ -3,6 +3,7 @@ import { distancia, enElMundo, proyectar } from '../mundo/proyeccion.ts'
 import { crearRed, partesSueltas, puntoMasCercano, redCaminable, type Red } from '../mundo/red.ts'
 import { APARIENCIAS, CAMINOS, type Posicion } from '../reglas/index.ts'
 import {
+  ADORNOS_GENERALES,
   archivoDelPersonaje,
   CLASES_DE_CALLE,
   MOMENTOS,
@@ -11,12 +12,16 @@ import {
   type Coordenada,
   type Lugar,
   type Mapa,
+  type Rectangulo,
+  type Tamano,
   type Textos,
   type Vecino,
 } from './tipos.ts'
 
 /** Cuánto pueden seguir las calles, el río y las casas más allá del borde del mundo. */
 const MARGEN_DEL_MUNDO = 100
+/** Cuánto puede diferir la proporción del encuadre de la de su foto. */
+const MARGEN_DE_PROPORCION = 0.01
 
 export interface Fuentes {
   readonly lugares: unknown
@@ -28,6 +33,12 @@ export interface Fuentes {
   readonly fotos?: readonly string[]
   /** Lo mismo, para public/dibujos. */
   readonly dibujos?: readonly string[]
+  /** Lo mismo, para public/paisajes. */
+  readonly paisajes?: readonly string[]
+  /** Lo mismo, para public/adornos. */
+  readonly adornos?: readonly string[]
+  /** Tamaño de las fotos y los paisajes, por carpeta y nombre: `fotos/plaza.jpg`. */
+  readonly medidas?: Readonly<Record<string, Tamano>>
 }
 
 export class ErrorDeContenido extends Error {
@@ -147,6 +158,55 @@ class Revisor {
     const nombre = this.valor('dibujo.archivo') as string
     if (dibujos && !dibujos.includes(nombre)) {
       this.falla('dibujo.archivo', `el dibujo "${nombre}" no existe en public/dibujos`)
+    }
+  }
+
+  paisaje({ paisajes, fotos, medidas }: Fuentes) {
+    if (!this.exige('paisaje', esObjeto, 'un objeto con archivo, encuadre, inicio y ayuda')) return
+    this.texto('paisaje.ayuda')
+    this.numeros('paisaje.inicio.x', 'paisaje.inicio.y')
+    const lados = ['x', 'y', 'ancho', 'alto'].map((lado) => `paisaje.encuadre.${lado}`)
+    this.numeros(...lados)
+    if (!this.exige('paisaje.archivo', esTexto, 'el nombre de un archivo')) return
+    const archivo = this.valor('paisaje.archivo') as string
+    if (paisajes && !paisajes.includes(archivo)) {
+      this.falla('paisaje.archivo', `el paisaje "${archivo}" no existe en public/paisajes`)
+      return
+    }
+    if (!medidas || !lados.every((lado) => Number.isFinite(this.valor(lado)))) return
+
+    const { x, y, ancho, alto } = this.valor('paisaje.encuadre') as Rectangulo
+    if (ancho <= 0 || alto <= 0) {
+      this.falla('paisaje.encuadre', 'el ancho y el alto tienen que ser mayores que 0')
+      return
+    }
+    const imagen = medidas[`paisajes/${archivo}`]
+    if (!imagen) {
+      this.falla('paisaje.archivo', `no se pudo leer el tamaño de "${archivo}": tiene que ser WebP o JPEG`)
+    } else if (x < 0 || y < 0 || x + ancho > imagen.ancho || y + alto > imagen.alto) {
+      this.falla('paisaje.encuadre', `se sale de la imagen, que mide ${imagen.ancho} × ${imagen.alto}`)
+    }
+    const nombre = this.valor('foto')
+    // Si la foto falta, ya está anotado en su campo.
+    if (typeof nombre !== 'string' || !fotos?.includes(nombre)) return
+    const foto = medidas[`fotos/${nombre}`]
+    if (!foto) {
+      this.falla('foto', `no se pudo leer el tamaño de "${nombre}": tiene que ser WebP o JPEG`)
+    } else if (Math.abs(ancho / alto / (foto.ancho / foto.alto) - 1) > MARGEN_DE_PROPORCION) {
+      this.falla(
+        'paisaje.encuadre',
+        `no tiene la misma proporción que la foto "${nombre}", que mide ${foto.ancho} × ${foto.alto}`,
+      )
+    }
+  }
+
+  adornos(adornos: readonly string[] | undefined) {
+    this.textos('adornos')
+    const nombres = this.valor('adornos')
+    if (!adornos || !Array.isArray(nombres)) return
+    for (const nombre of nombres) {
+      if (!esTexto(nombre) || adornos.includes(nombre as string)) continue
+      this.falla('adornos', `el adorno "${nombre as string}" no existe en public/adornos`)
     }
   }
 
@@ -274,7 +334,7 @@ export function validarMapa(datos: unknown): Mapa {
 
 /** Devuelve el contenido con tipos, o lanza un `ErrorDeContenido` con todos los problemas juntos. */
 export function validarContenido(fuentes: Fuentes): Contenido {
-  const { lugares, vecinos, textos, mapa, fotos, dibujos } = fuentes
+  const { lugares, vecinos, textos, mapa, fotos, dibujos, adornos } = fuentes
   const errores: string[] = []
   const red = mapa === undefined ? null : revisarMapa(mapa, errores)
 
@@ -292,6 +352,8 @@ export function validarContenido(fuentes: Fuentes): Contenido {
     r.enlace('enlace')
     r.dibujo(dibujos)
     r.numeros('dibujo.rotuloY')
+    r.paisaje(fuentes)
+    r.adornos(adornos)
   })
 
   const ids = new Set(
@@ -319,6 +381,12 @@ export function validarContenido(fuentes: Fuentes): Contenido {
     const archivo = archivoDelPersonaje(apariencia)
     if (dibujos && !dibujos.includes(archivo)) {
       errores.push(`public/dibujos: falta "${archivo}", la hoja del personaje`)
+    }
+  }
+
+  for (const adorno of ADORNOS_GENERALES) {
+    if (adornos && !adornos.includes(adorno)) {
+      errores.push(`public/adornos: falta "${adorno}", que acompaña a las fotos sin encontrar`)
     }
   }
 

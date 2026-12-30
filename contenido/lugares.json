@@ -36,7 +36,25 @@
         "y": 94
       },
       "rotuloY": 27
-    }
+    },
+    "paisaje": {
+      "archivo": "iglesia.webp",
+      "encuadre": {
+        "x": 1625,
+        "y": 563,
+        "ancho": 703,
+        "alto": 1250
+      },
+      "inicio": {
+        "x": -237,
+        "y": -187
+      },
+      "ayuda": "la cruz al centro y mucho cielo encendido arriba"
+    },
+    "adornos": [
+      "cruz.svg",
+      "pajaros.svg"
+    ]
   },
   {
     "id": "puente",
@@ -75,7 +93,25 @@
         "y": 0
       },
       "rotuloY": 27
-    }
+    },
+    "paisaje": {
+      "archivo": "puente.webp",
+      "encuadre": {
+        "x": 1625,
+        "y": 563,
+        "ancho": 703,
+        "alto": 1250
+      },
+      "inicio": {
+        "x": 263,
+        "y": -112
+      },
+      "ayuda": "el puente al centro y el río que se abre hacia vos"
+    },
+    "adornos": [
+      "puente.svg",
+      "sol.svg"
+    ]
   },
   {
     "id": "pasarela",
@@ -114,7 +150,25 @@
         "y": 0
       },
       "rotuloY": -108
-    }
+    },
+    "paisaje": {
+      "archivo": "pasarela.webp",
+      "encuadre": {
+        "x": 1625,
+        "y": 563,
+        "ancho": 703,
+        "alto": 1250
+      },
+      "inicio": {
+        "x": -250,
+        "y": 188
+      },
+      "ayuda": "casi todo cielo, con el arco abajo de todo"
+    },
+    "adornos": [
+      "arco.svg",
+      "estrella.svg"
+    ]
   },
   {
     "id": "cordoba",
@@ -153,7 +207,25 @@
         "y": -10
       },
       "rotuloY": 27
-    }
+    },
+    "paisaje": {
+      "archivo": "cordoba.webp",
+      "encuadre": {
+        "x": 875,
+        "y": 1125,
+        "ancho": 1250,
+        "alto": 703
+      },
+      "inicio": {
+        "x": -287,
+        "y": -87
+      },
+      "ayuda": "el árbol a la izquierda y el sol al final de la calle"
+    },
+    "adornos": [
+      "bici.svg",
+      "sol.svg"
+    ]
   },
   {
     "id": "domo",
@@ -192,7 +264,25 @@
         "y": -52
       },
       "rotuloY": -66
-    }
+    },
+    "paisaje": {
+      "archivo": "domo.webp",
+      "encuadre": {
+        "x": 875,
+        "y": 1125,
+        "ancho": 1250,
+        "alto": 703
+      },
+      "inicio": {
+        "x": 300,
+        "y": 113
+      },
+      "ayuda": "el domo un poco a la derecha y los dos caballos adelante"
+    },
+    "adornos": [
+      "caballo.svg",
+      "domo.svg"
+    ]
   },
   {
     "id": "camino",
@@ -231,6 +321,24 @@
         "y": 96
       },
       "rotuloY": 27
-    }
+    },
+    "paisaje": {
+      "archivo": "camino.webp",
+      "encuadre": {
+        "x": 875,
+        "y": 1125,
+        "ancho": 1250,
+        "alto": 703
+      },
+      "inicio": {
+        "x": -275,
+        "y": 138
+      },
+      "ayuda": "la antena a la izquierda y la ladera a la derecha"
+    },
+    "adornos": [
+      "antena.svg",
+      "sierra.svg"
+    ]
   }
 ]

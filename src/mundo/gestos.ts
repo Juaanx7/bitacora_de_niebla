@@ -1,11 +1,14 @@
-import { distancia, type Punto } from './proyeccion.ts'
+import { distancia, entrePuntos, type Punto } from './proyeccion.ts'
 
 export interface AlTocar {
   /** Un toque corto en un punto, sin arrastre ni segundo dedo. */
   tocar(punto: Punto): void
   arrastrar(dx: number, dy: number): void
-  /** `factor` es cuánto se agranda; `centro`, el punto entre los dedos o el del cursor. */
-  acercar(factor: number, centro: Punto): void
+  /**
+   * `factor` es cuánto se agranda; `centro`, el punto entre los dedos o el del cursor; `antes`,
+   * dónde estaba ese punto en el movimiento anterior.
+   */
+  acercar(factor: number, centro: Punto, antes: Punto): void
 }
 
 /** Lo que un dedo puede temblar sin que el toque se vuelva un arrastre. */
@@ -51,8 +54,11 @@ export function escucharGestos(lienzo: HTMLElement, al: AlTocar): () => void {
       }
       const otro = [...dedos].find(([id]) => id !== e.pointerId)?.[1]
       if (dedos.size !== 2 || !otro) return
-      const centro = { x: (ahora.x + otro.x) / 2, y: (ahora.y + otro.y) / 2 }
-      al.acercar(Math.max(20, distancia(ahora, otro)) / Math.max(20, distancia(antes, otro)), centro)
+      al.acercar(
+        Math.max(20, distancia(ahora, otro)) / Math.max(20, distancia(antes, otro)),
+        entrePuntos(ahora, otro, 0.5),
+        entrePuntos(antes, otro, 0.5),
+      )
     },
     opciones,
   )
@@ -70,7 +76,7 @@ export function escucharGestos(lienzo: HTMLElement, al: AlTocar): () => void {
     (e) => {
       e.preventDefault()
       const pixeles = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 30 : e.deltaY
-      al.acercar(Math.exp(-Math.max(-300, Math.min(300, pixeles)) * 0.0012), punto(e))
+      al.acercar(Math.exp(-Math.max(-300, Math.min(300, pixeles)) * 0.0012), punto(e), punto(e))
     },
     { ...opciones, passive: false },
   )

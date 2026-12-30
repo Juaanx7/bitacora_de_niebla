@@ -32,6 +32,28 @@ export interface DibujoDeLugar extends Dibujo {
   readonly rotuloY: number
 }
 
+export interface Tamano {
+  readonly ancho: number
+  readonly alto: number
+}
+
+export interface Rectangulo extends Medida, Tamano {}
+
+/** Lo que se ve al abrir la cámara. Todo se mide en píxeles de la imagen. */
+export interface Paisaje {
+  /** Nombre del archivo en public/paisajes. */
+  readonly archivo: string
+  /** El rectángulo exacto de la foto real. */
+  readonly encuadre: Rectangulo
+  /** Cuánto está corrido el centro del visor respecto del centro del encuadre al empezar. */
+  readonly inicio: Medida
+  /** Qué buscar, en palabras. Sigue a «Pista:», así que va en minúscula y sin punto final. */
+  readonly ayuda: string
+}
+
+/** Dibujos del diario que no pertenecen a ningún lugar: acompañan a las fotos sin encontrar. */
+export const ADORNOS_GENERALES = ['camara.svg', 'pino.svg', 'pajaros.svg', 'sierra.svg'] as const
+
 export interface Lugar {
   readonly id: string
   readonly orden: number
@@ -47,6 +69,9 @@ export interface Lugar {
   readonly fotoDanada: string
   readonly enlace: string
   readonly dibujo: DibujoDeLugar
+  readonly paisaje: Paisaje
+  /** Nombres de archivos en public/adornos. */
+  readonly adornos: readonly string[]
 }
 
 export interface Vecino {

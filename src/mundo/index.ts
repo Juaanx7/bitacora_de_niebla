@@ -65,6 +65,8 @@ export type Suceso =
   | { readonly tipo: 'lugarVisitado'; readonly lugar: string }
   /** Cambió el aviso de la foto buscada, o la foto. */
   | { readonly tipo: 'cercania'; readonly lugar: string; readonly cercania: Cercania }
+  /** Los lugares encontrados y sin revelar en los que está el personaje: del más cercano al más lejano. */
+  | { readonly tipo: 'aca'; readonly lugares: readonly string[] }
   | { readonly tipo: 'vecinoCerca'; readonly vecino: string | null }
   | { readonly tipo: 'hablar'; readonly vecino: string }
   | { readonly tipo: 'sinCamino' }
@@ -79,6 +81,7 @@ export interface EstadoDeLaVista {
 export type Orden =
   /** Va hasta el próximo cruce por la calle que mejor sigue la dirección. */
   | { readonly tipo: 'caminarHacia'; readonly x: number; readonly y: number }
+  | { readonly tipo: 'irAlLugar'; readonly lugar: string }
   | { readonly tipo: 'acercar' }
   | { readonly tipo: 'alejar' }
   | { readonly tipo: 'verTodo'; readonly todo: boolean }
@@ -163,10 +166,9 @@ interface Texturas {
   readonly deVecinos: readonly Texture[]
 }
 
-interface Busqueda {
+interface LugarMedido {
   readonly lugar: FiguraDeLugar
   readonly medir: (punto: PuntoEnRed) => number
-  /** El último aviso que se dio. */
   cercania: Cercania | null
 }
 
@@ -197,7 +199,11 @@ class MundoEnMarcha implements Mundo {
   private posicionSinAvisar = false
   private desdeElAviso = 0
   private desdeElClaro = 0
-  private busqueda: Busqueda | null = null
+  /** Los que todavía no se revelaron. */
+  private sinRevelar: readonly LugarMedido[]
+  private buscado: string | null = null
+  /** Lo último que se avisó, para no repetirlo. */
+  private avisado: { readonly cercania: string; readonly aca: string } = { cercania: '', aca: '' }
   private vecinoCerca: string | null = null
   private estadoDeLaVista = ''
   private reloj = 0
@@ -235,6 +241,7 @@ class MundoEnMarcha implements Mundo {
       const textura = enLista(texturas.deLugares, i)
       return new FiguraDeLugar(lugar, textura, pieDelDibujo(lugar), llegadaDe(lugar.llegada), encontrado)
     })
+    this.sinRevelar = this.lugares.map((lugar) => ({ lugar, medir: medirDesde(lugar.llegada), cercania: null }))
     this.vecinos = vecinos.map((vecino, i) => {
       const hablado = partida.vecinosHablados.includes(vecino.id)
       const textura = enLista(texturas.deVecinos, i)
@@ -325,10 +332,8 @@ class MundoEnMarcha implements Mundo {
       if (partida.lugares[lugar.id] !== 'pendiente') lugar.encontrado = true
     }
     for (const vecino of this.vecinos) vecino.hablado = partida.vecinosHablados.includes(vecino.id)
-    if (partida.buscado !== (this.busqueda?.lugar.id ?? null)) {
-      const lugar = this.lugares.find(({ id }) => id === partida.buscado)
-      this.busqueda = lugar ? { lugar, medir: medirDesde(lugar.llegada), cercania: null } : null
-    }
+    this.sinRevelar = this.sinRevelar.filter(({ lugar }) => partida.lugares[lugar.id] !== 'revelado')
+    this.buscado = partida.buscado
     this.medirCercania()
   }
 
@@ -338,6 +343,11 @@ class MundoEnMarcha implements Mundo {
       case 'caminarHacia':
         this.caminar(rutaHaciaElCruce(this.caminante.punto, orden))
         return
+      case 'irAlLugar': {
+        const lugar = this.lugares.find(({ id }) => id === orden.lugar)
+        if (lugar) this.caminar(buscarCamino(this.caminante.punto, lugar.llegada))
+        return
+      }
       case 'acercar':
         this.cambiarEscala(PASO_DE_ZOOM)
         return
@@ -453,18 +463,31 @@ class MundoEnMarcha implements Mundo {
     this.medirCercania()
   }
 
-  /** Avisa si cambió la cercanía de la foto buscada. Se llama en cada paso, así que tiene que costar poco. */
+  /**
+   * Avisa si cambió la cercanía de la foto buscada o en qué lugares se puede sacar la foto. Las dos
+   * cosas salen de la misma medida. Se llama en cada paso, así que tiene que costar poco.
+   */
   private medirCercania() {
-    if (!this.busqueda) return
-    const { lugar, medir, cercania: anterior } = this.busqueda
     const { punto } = this.caminante
-    const cercania = cercaniaSegun(
-      { porCalle: medir(punto), recta: distancia(punto, lugar.llegada), encontrado: lugar.encontrado },
-      anterior,
-    )
-    if (cercania === anterior) return
-    this.busqueda.cercania = cercania
-    this.alOcurrir({ tipo: 'cercania', lugar: lugar.id, cercania })
+    const aca: { readonly id: string; readonly recta: number }[] = []
+    let deLaBuscada: Cercania | null = null
+    for (const medido of this.sinRevelar) {
+      const { lugar, medir } = medido
+      const recta = distancia(punto, lugar.llegada)
+      medido.cercania = cercaniaSegun(
+        { porCalle: medir(punto), recta, encontrado: lugar.encontrado },
+        medido.cercania,
+      )
+      if (medido.cercania === 'aca') aca.push({ id: lugar.id, recta })
+      if (lugar.id === this.buscado) deLaBuscada = medido.cercania
+    }
+    const lugares = aca.sort((a, b) => a.recta - b.recta).map(({ id }) => id)
+    const anterior = this.avisado
+    this.avisado = { cercania: `${this.buscado ?? ''} ${deLaBuscada ?? ''}`, aca: lugares.join(' ') }
+    if (this.buscado && deLaBuscada && this.avisado.cercania !== anterior.cercania) {
+      this.alOcurrir({ tipo: 'cercania', lugar: this.buscado, cercania: deLaBuscada })
+    }
+    if (this.avisado.aca !== anterior.aca) this.alOcurrir({ tipo: 'aca', lugares })
   }
 
   /** Encuentra los lugares por los que se pasó y avisa si hay un vecino a mano. */

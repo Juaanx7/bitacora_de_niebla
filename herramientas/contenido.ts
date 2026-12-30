@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Plugin } from 'vite'
+import type { Tamano } from '../src/contenido/tipos.ts'
 import { ErrorDeContenido, validarContenido, type Fuentes } from '../src/contenido/validar.ts'
+import { medidasDeImagen } from './medidas.ts'
 
 function leerJson(raiz: string, archivo: string): unknown {
   try {
@@ -13,14 +15,25 @@ function leerJson(raiz: string, archivo: string): unknown {
 }
 
 export function leerFuentes(raiz: string): Fuentes {
+  // Se compara contra la lista de archivos porque Windows no distingue mayúsculas y otros servidores sí.
+  const listar = (carpeta: string) => readdirSync(join(raiz, 'public', carpeta))
+  const medidas: Record<string, Tamano> = {}
+  for (const carpeta of ['fotos', 'paisajes']) {
+    for (const archivo of listar(carpeta)) {
+      const medida = medidasDeImagen(readFileSync(join(raiz, 'public', carpeta, archivo)))
+      if (medida) medidas[`${carpeta}/${archivo}`] = medida
+    }
+  }
   return {
     lugares: leerJson(raiz, 'contenido/lugares.json'),
     vecinos: leerJson(raiz, 'contenido/vecinos.json'),
     textos: leerJson(raiz, 'contenido/textos.json'),
     mapa: leerJson(raiz, 'contenido/mapa.json'),
-    // Se compara contra la lista de archivos porque Windows no distingue mayúsculas y otros servidores sí.
-    fotos: readdirSync(join(raiz, 'public/fotos')),
-    dibujos: readdirSync(join(raiz, 'public/dibujos')),
+    fotos: listar('fotos'),
+    dibujos: listar('dibujos'),
+    paisajes: listar('paisajes'),
+    adornos: listar('adornos'),
+    medidas,
   }
 }
 

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { direccionDeFoto, type Contenido, type Lugar } from '../contenido'
 import { estadoDe, type Accion, type Partida } from '../reglas'
 import { Dialogo } from './Dialogo'
+import { Dichos, quienesHablaronDe } from './Dichos'
+import { LoRevelado } from './LoRevelado'
 
 export const textoDeFoto = (lugar: Lugar, numero: number, revelada: boolean) =>
   revelada
@@ -13,14 +15,19 @@ interface Props {
   partida: Partida
   /** Id del lugar de la foto con la que se abre. */
   inicial: string
+  /** Ids de los lugares en los que está el personaje, donde se puede sacar la foto. */
+  aca: readonly string[]
   hacer: (accion: Accion) => void
   alCerrar: () => void
-  /** Se cierra para seguir en el mapa, buscando la foto elegida. */
-  alSalirABuscar: () => void
+  alAbrirCamara: (lugar: string) => void
+  /** Cierra y lleva al personaje caminando. No está si no hay un mapa por donde caminar. */
+  alIrAlLugar: ((lugar: string) => void) | null
+  alVerEnElDiario: (lugar: string) => void
 }
 
 /** Una foto del rollo con su pista. Se puede pasar a las otras sin cambiar la que se busca. */
-export function FotoEnGrande({ contenido, partida, inicial, hacer, alCerrar, alSalirABuscar }: Props) {
+export function FotoEnGrande(props: Props) {
+  const { contenido, partida, inicial, aca, hacer, alCerrar, alAbrirCamara, alIrAlLugar, alVerEnElDiario } = props
   const { lugares, vecinos } = contenido
   const [id, setId] = useState(inicial)
   const titulo = useRef<HTMLHeadingElement>(null)
@@ -53,7 +60,8 @@ export function FotoEnGrande({ contenido, partida, inicial, hacer, alCerrar, alS
     evento.preventDefault()
     pasar(evento.key === 'ArrowLeft' ? -1 : 1)
   }
-  const dichos = vecinos.filter((v) => partida.vecinosHablados.includes(v.id) && v.pistas[id])
+  const estaAca = aca.includes(id)
+  const paraSacarla = estado === 'encontrado' && (estaAca || alIrAlLugar !== null)
 
   return (
     <Dialogo
@@ -104,68 +112,54 @@ export function FotoEnGrande({ contenido, partida, inicial, hacer, alCerrar, alS
       <div className="detalle">
         {estado !== 'pendiente' && <h3>{lugar.nombre}</h3>}
         {revelada ? (
-          <LoRevelado lugar={lugar} />
+          <>
+            <p className="manuscrito">«{lugar.pieDeFoto}»</p>
+            <LoRevelado lugar={lugar} />
+          </>
         ) : (
           <>
             <p className="manuscrito">{lugar.pista}</p>
-            {dichos.map(({ id: quien, nombre, pistas }) => (
-              <p key={quien} className="manuscrito dato">
-                <strong>{nombre} dice:</strong> {pistas[id]}
-              </p>
-            ))}
+            <Dichos lugar={id} de={quienesHablaronDe(id, vecinos, partida)} />
           </>
         )}
       </div>
 
-      {!revelada && (
-        <div className="botonera">
+      <div className="botonera">
+        {paraSacarla && (
           <button
             ref={principal}
             type="button"
             onClick={() => {
+              if (estaAca) alAbrirCamara(id)
+              else alIrAlLugar?.(id)
+            }}
+          >
+            {estaAca ? 'Abrir la cámara' : 'Ir al lugar'}
+          </button>
+        )}
+        {!revelada && (
+          <button
+            ref={paraSacarla ? undefined : principal}
+            type="button"
+            className={paraSacarla ? 'secundario' : undefined}
+            onClick={() => {
               hacer({ tipo: 'buscarFoto', lugar: id })
-              alSalirABuscar()
+              alCerrar()
             }}
           >
             {partida.buscado === id ? 'Volver al mapa' : 'Buscar esta foto'}
           </button>
-          {/* Provisorio: la cámara reemplaza a este botón en la etapa 4. */}
-          {estado === 'encontrado' && (
-            <button
-              type="button"
-              className="secundario"
-              aria-label={`Revelar la foto ${numero}`}
-              onClick={() => {
-                hacer({ tipo: 'revelarFoto', lugar: id })
-              }}
-            >
-              Revelar
-            </button>
-          )}
-        </div>
-      )}
+        )}
+        <button
+          type="button"
+          className="secundario"
+          onClick={() => {
+            alVerEnElDiario(id)
+          }}
+        >
+          Ver en el diario
+        </button>
+      </div>
     </Dialogo>
-  )
-}
-
-function LoRevelado({ lugar }: { lugar: Lugar }) {
-  const { hora, lente, apertura, velocidad, iso } = lugar.toma
-  const datos = { Hora: hora, Lente: lente, Apertura: apertura, Velocidad: velocidad, ISO: iso }
-  return (
-    <>
-      <p className="manuscrito">«{lugar.pieDeFoto}»</p>
-      <p className="manuscrito">{lugar.relato}</p>
-      <dl>
-        {Object.entries(datos).map(([nombre, valor]) => (
-          <div key={nombre}>
-            <dt>{nombre}</dt>
-            <dd>{valor}</dd>
-          </div>
-        ))}
-      </dl>
-      <a href={lugar.enlace} target="_blank" rel="noopener noreferrer">
-        Así llegué a esta foto
-      </a>
-    </>
   )
 }

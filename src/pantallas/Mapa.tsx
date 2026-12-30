@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { direccionDeDibujo, type Contenido, type Vecino } from '../contenido'
+import { pedirPaisaje } from '../camara/paisaje'
+import { direccionDeDibujo, direccionDePaisaje, type Contenido, type Vecino } from '../contenido'
 import type { Cercania, EstadoDeLaVista, Mundo, Suceso } from '../mundo'
 import { estadoDe, finalHabilitado, type Accion, type Partida } from '../reglas'
 import { AVISOS_DE_CERCANIA } from './avisos'
@@ -14,7 +15,9 @@ interface Props {
   partida: Partida
   visible: boolean
   hacer: (accion: Accion) => void
-  alVerRollo: () => void
+  /** Con un lugar, abre su página; sin él, la última que se vio. */
+  alVerDiario: (lugar?: string) => void
+  alAbrirCamara: (lugar: string) => void
   alVerFinal: () => void
 }
 
@@ -35,7 +38,8 @@ const sumar = (previos: readonly Mensaje[], texto: string): Mensaje[] => [
   { numero: (previos.at(-1)?.numero ?? 0) + 1, texto },
 ]
 
-export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFinal }: Props) {
+export function Mapa(props: Props) {
+  const { contenido, partida, visible, hacer, alVerDiario, alAbrirCamara, alVerFinal } = props
   const { lugares, vecinos } = contenido
   const [estado, setEstado] = useState<'cargando' | 'listo' | 'error'>('cargando')
   const [vista, setVista] = useState<EstadoDeLaVista>({
@@ -46,6 +50,8 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
   const [idCerca, setIdCerca] = useState<string | null>(null)
   const [idHablando, setIdHablando] = useState<string | null>(null)
   const [cercania, setCercania] = useState<{ lugar: string; aviso: Cercania } | null>(null)
+  /** Los lugares donde se puede abrir la cámara ahora mismo, del más cercano al más lejano. */
+  const [aca, setAca] = useState<readonly string[]>([])
   const [celebra, setCelebra] = useState(false)
   /** Id del lugar de la foto con la que se abrió la vista en grande. */
   const [idAbierta, setIdAbierta] = useState<string | null>(null)
@@ -65,6 +71,9 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
   const indiceBuscado = lugares.findIndex(({ id }) => id === partida.buscado)
   const buscado = lugares[indiceBuscado]
   const tapado = Boolean(hablando) || idAbierta !== null
+  // Si hay dos a mano, gana la foto que se está buscando.
+  const idCamara = aca.find((id) => id === partida.buscado) ?? aca[0]
+  const paisaje = lugares.find(({ id }) => id === idCamara)?.paisaje.archivo
 
   const anunciar = (texto: string) => {
     setAnuncios((previos) => sumar(previos, texto))
@@ -107,6 +116,10 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
         }
         return
       }
+      case 'aca':
+        setAca(suceso.lugares)
+        if (suceso.lugares.length > 0) anunciar('Podés abrir la cámara.')
+        return
       case 'vecinoCerca': {
         setIdCerca(suceso.vecino)
         const vecino = vecinos.find(({ id }) => id === suceso.vecino)
@@ -139,7 +152,7 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
       return arriba === undefined ? 0 : contenedor.getBoundingClientRect().bottom - arriba + AIRE
     }
     const observador = new ResizeObserver(() => {
-      // Detrás del rollo el mapa está escondido y todo mide cero.
+      // Detrás de otra pantalla el mapa está escondido y todo mide cero.
       if (contenedor.clientHeight > 0) mundo.current?.ordenar({ tipo: 'dejarLibre', abajo: loQueTapa() })
     })
     if (base.current) observador.observe(base.current)
@@ -205,6 +218,11 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
       marco.current?.focus({ preventScroll: true })
     }
   }, [visible, tapado])
+
+  // Se adelanta la descarga recién al llegar. Si falla, la cámara lo vuelve a intentar y lo explica.
+  useEffect(() => {
+    if (paisaje) void pedirPaisaje(direccionDePaisaje(paisaje))
+  }, [paisaje])
 
   useEffect(() => {
     if (!celebra) return
@@ -294,14 +312,20 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
           <h2>No pudimos mostrar el mapa</h2>
           <p>
             Puede que este dispositivo no lo soporte o que se haya cortado la conexión. Probá
-            recargar la página. Mientras tanto, podés seguir viendo tu rollo.
+            recargar la página. Mientras tanto, podés seguir viendo tu diario.
           </p>
         </div>
       )}
 
       <div className="barra-del-mapa">
-        <button type="button" className="de-papel" onClick={alVerRollo}>
-          Rollo
+        <button
+          type="button"
+          className="de-papel"
+          onClick={() => {
+            alVerDiario()
+          }}
+        >
+          Diario
         </button>
         {estado === 'listo' && (
           <>
@@ -343,16 +367,28 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
       <Mensajes mensajes={mensajes} enPausa={tapado || !visible} alTerminar={quitarMensaje} />
 
       <div className="pie-del-mapa">
-        {cerca && !hablando && (
-          <button
-            type="button"
-            onClick={() => {
-              setIdHablando(cerca.id)
-            }}
-          >
-            Hablar con {cerca.nombre}
-          </button>
-        )}
+        <div className="a-mano">
+          {cerca && !hablando && (
+            <button
+              type="button"
+              onClick={() => {
+                setIdHablando(cerca.id)
+              }}
+            >
+              Hablar con {cerca.nombre}
+            </button>
+          )}
+          {idCamara && (
+            <button
+              type="button"
+              onClick={() => {
+                alAbrirCamara(idCamara)
+              }}
+            >
+              Abrir la cámara
+            </button>
+          )}
+        </div>
         <div ref={base} className="base">
           {buscado && (
             <Bandeja
@@ -386,12 +422,26 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
           contenido={contenido}
           partida={partida}
           inicial={idAbierta}
+          aca={aca}
           hacer={hacer}
           alCerrar={() => {
             setIdAbierta(null)
           }}
-          alSalirABuscar={() => {
+          alAbrirCamara={(id) => {
             setIdAbierta(null)
+            alAbrirCamara(id)
+          }}
+          alIrAlLugar={
+            estado === 'listo'
+              ? (id) => {
+                  setIdAbierta(null)
+                  mundo.current?.ordenar({ tipo: 'irAlLugar', lugar: id })
+                }
+              : null
+          }
+          alVerEnElDiario={(id) => {
+            setIdAbierta(null)
+            alVerDiario(id)
           }}
         />
       )}

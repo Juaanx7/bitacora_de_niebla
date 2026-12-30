@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { leerFuentes } from '../../herramientas/contenido'
-import type { Vecino } from '../../src/contenido/tipos'
+import type { Lugar, Vecino } from '../../src/contenido/tipos'
+import { ZOOM } from '../../src/camara/encuadre'
 import { validarContenido, validarMapa } from '../../src/contenido/validar'
 import { centrarEn, escalaNatural, limitarCentro } from '../../src/mundo/camara'
 import { RADIO_DE_LLEGADA, RADIO_DE_SALUDO } from '../../src/mundo/medidas'
@@ -80,14 +81,16 @@ async function dondeEsta(page: Page): Promise<Punto> {
  */
 async function tocarEnElMapa(page: Page, meta: Punto) {
   const { width: ancho, height: alto } = page.viewportSize() ?? { width: 0, height: 0 }
+  const altura = (clase: string) => page.locator(clase).evaluate((e) => e.getBoundingClientRect().top)
   // Lo que tapa la bandeja, con el aire que le suma Mapa.tsx.
-  const abajo = alto - (await page.locator('.base').evaluate((e) => e.getBoundingClientRect().top)) + 12
+  const abajo = alto - (await altura('.base')) + 12
+  const botones = alto - (await altura('.pie-del-mapa'))
   const pantalla = { ancho, alto, abajo }
   const { x, y } = await dondeEsta(page)
   let vista = centrarEn({ x, y: y - 30 }, escalaNatural(pantalla), pantalla)
   const { escala } = vista
-  // Más abajo están la bandeja y el botón para hablar.
-  const limite = { x: ancho / 2 - 30, arriba: alto / 2 - 110, abajo: alto / 2 - abajo - 70 }
+  // Más abajo están la bandeja y los botones para hablar y abrir la cámara.
+  const limite = { x: ancho / 2 - 30, arriba: alto / 2 - 110, abajo: alto / 2 - Math.max(botones, abajo) - 20 }
   const acotar = (valor: number, maximo: number) => Math.max(-maximo, Math.min(maximo, valor))
   for (let i = 0; i < 20; i++) {
     const falta = { x: (meta.x - vista.x) * escala, y: (meta.y - vista.y) * escala }
@@ -129,12 +132,39 @@ async function escuchar(page: Page, vecino: Vecino) {
 const cercania = (page: Page) => page.locator('.bandeja .cercania')
 const mensaje = (page: Page, texto: string) => page.locator('.mensaje', { hasText: texto })
 
-/** Desde el rollo: abre la foto, la revela y vuelve a la grilla. */
-async function revelar(page: Page, numero: number) {
-  await page.locator('.cuadro').nth(numero - 1).click()
-  await page.getByRole('button', { name: `Revelar la foto ${numero}`, exact: true }).click()
-  await expect(page.getByRole('link', { name: 'Así llegué a esta foto' })).toBeVisible()
-  await page.getByRole('button', { name: 'Cerrar' }).click()
+const camara = (page: Page) => page.locator('.mapa').getByRole('button', { name: 'Abrir la cámara' })
+const disparador = (page: Page) => page.getByRole('button', { name: 'Sacar la foto' })
+const zoom = async (page: Page) => Number(await page.getByRole('slider', { name: 'Zoom' }).inputValue())
+const siguientePagina = (page: Page) => page.getByRole('button', { name: 'Página siguiente' }).click()
+
+/** Arrastra el paisaje y aleja el zoom con la rueda, como lo haría una persona con un mouse. */
+async function encuadrar(page: Page, { paisaje: { encuadre, inicio } }: Lugar) {
+  const visor = await page.locator('.visor').boundingBox()
+  if (!visor) throw new Error('no se ve el visor')
+  const puntos = (visor.width / encuadre.ancho) * ZOOM.inicial
+  const [x, y] = [visor.x + visor.width / 2, visor.y + visor.height / 2]
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + inicio.x * puntos, y + inicio.y * puntos, { steps: 6 })
+  await page.mouse.up()
+  await expect(page.locator('.ayuda p:not(.reserva)')).toHaveText('Alejá un poco el zoom')
+  await page.mouse.move(x, y)
+  // Cuánto gira cada paso de la rueda depende de la densidad de la pantalla: se mira el control.
+  for (let i = 0; i < 30 && (await zoom(page)) > 1.04; i++) {
+    const antes = await zoom(page)
+    await page.mouse.wheel(0, 40)
+    await expect.poll(() => zoom(page)).toBeLessThan(antes)
+  }
+  await expect(page.locator('.ayuda p:not(.reserva)')).toHaveText('¡Ese es el encuadre! Sacá la foto')
+}
+
+/** Desde el mapa, con el personaje en el lugar: saca la foto y queda en su página del diario. */
+async function fotografiar(page: Page, lugar: Lugar) {
+  await camara(page).click()
+  await expect(disparador(page)).toBeEnabled()
+  await encuadrar(page, lugar)
+  await disparador(page).click()
+  await expect(page.getByRole('heading', { name: lugar.nombre })).toBeFocused()
 }
 
 const anuncio = (page: Page) => page.locator('.mapa [role=status].solo-lectores')
@@ -222,54 +252,223 @@ test('del comienzo a la primera charla y el primer lugar, y seguir después de r
   expect(despues.partida).toEqual(antes.partida)
   expect(await diferencia(page, antes.captura, despues.captura)).toBeLessThan(2)
 
-  // En el rollo está el dato del vecino, y solo se puede revelar el lugar encontrado.
-  await page.getByRole('button', { name: 'Rollo' }).click()
-  await expect(page.getByRole('heading', { name: 'El rollo de Ana' })).toBeFocused()
+  // El diario abre en la portada. En sus páginas están el dato del vecino y el nombre de lo encontrado.
+  const abrirDiario = page.getByRole('button', { name: 'Diario' })
+  await abrirDiario.click()
+  await expect(page.getByRole('heading', { name: textos.titulo })).toBeFocused()
+  await expect(page.getByText(textos.intro.firma)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Página anterior' })).toHaveAttribute('aria-disabled', 'true')
   await revisarPantalla(page)
-  await page.locator('.cuadro').first().click()
+  await siguientePagina(page)
+  await expect(page.getByRole('heading', { name: 'El rollo' })).toBeFocused()
+  await revisarPantalla(page)
   let conDato = 0
-  let revelables = 0
-  for (const { pista } of lugares) {
-    await expect(page.getByRole('dialog').getByText(pista)).toBeInViewport({ ratio: 1 })
+  for (const { id, nombre, pista, adornos } of lugares) {
+    await siguientePagina(page)
+    const titulo = id === lugar.id ? nombre : '¿Dónde es esto?'
+    await expect(page.getByRole('heading', { name: titulo })).toBeFocused()
+    await expect(page.locator('.hoja').getByText(pista)).toBeVisible()
     conDato += await page.getByText(`${vecino.nombre} dice:`).count()
-    revelables += await page.getByRole('button', { name: /^Revelar/ }).count()
-    await page.getByRole('button', { name: 'Foto siguiente' }).click()
+    await revisarPantalla(page)
+    await revisarAnonimato(page)
+    if (id === lugar.id) continue
+    // Los dibujos de la ficha delatarían el lugar.
+    const dibujos = await page.locator('.adorno').evaluateAll((e) => e.map((i) => (i as HTMLImageElement).src))
+    for (const adorno of adornos) expect(dibujos.join()).not.toContain(adorno)
   }
-  expect([conDato, revelables]).toEqual([Object.keys(vecino.pistas).length, 1])
-  await page.getByRole('button', { name: 'Cerrar' }).click()
-  await page.locator('.cuadro').nth(lugares.indexOf(lugar)).click()
+  expect(conDato).toBe(Object.keys(vecino.pistas).length)
+  await expect(page.getByRole('button', { name: 'Página siguiente' })).toHaveAttribute('aria-disabled', 'true')
+  // Cierra y vuelve a abrir en la última página vista.
+  await page.getByRole('button', { name: 'Cerrar el diario' }).click()
+  await expect(page.locator('.marco')).toBeFocused()
+  await abrirDiario.click()
+  await expect(page.getByText(`${total + 2} de ${total + 2}`)).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // Desde lejos, la foto en grande de un lugar encontrado lleva caminando hasta él.
+  await expect(camara(page)).toBeVisible()
+  await caminarHasta(page, vecino.posicion, RADIO_DE_SALUDO)
+  await expect(camara(page)).toHaveCount(0)
+  await page.locator('.bandeja').click()
+  await expect(page.getByRole('button', { name: 'Ir al lugar' })).toHaveCount(0)
+  const indice = lugares.indexOf(lugar)
+  for (let i = 0; i < indice; i++) await page.getByRole('button', { name: 'Foto siguiente' }).click()
   await revisarPantalla(page)
-  await page.getByRole('button', { name: `Revelar la foto ${lugares.indexOf(lugar) + 1}` }).click()
-  await expect(page.getByText(lugar.relato)).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Así llegué a esta foto' })).toHaveAttribute('href', lugar.enlace)
+  await page.getByRole('button', { name: 'Ir al lugar' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(camara(page)).toBeVisible()
+  await expect(anuncio(page)).toContainText('Podés abrir la cámara.')
+  await page.locator('.bandeja').click()
+  for (let i = 0; i < indice; i++) await page.getByRole('button', { name: 'Foto siguiente' }).click()
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Abrir la cámara' })).toBeVisible()
+  // Y desde ahí se llega a su página.
+  await page.getByRole('button', { name: 'Ver en el diario' }).click()
+  await expect(page.getByRole('heading', { name: lugar.nombre })).toBeFocused()
+  expect(problemas).toEqual([])
+})
+
+test('sacar la foto: se guarda en el acto, se revela una sola vez y queda en el diario', async ({ page, baseURL }) => {
+  const problemas = vigilar(page, baseURL)
+  const paisajes: string[] = []
+  page.on('request', (pedido) => {
+    if (pedido.url().includes('/paisajes/')) paisajes.push(pedido.url())
+  })
+  await crearPersonaje(page)
+  const [lugar, segundo] = lugares
+  if (!lugar || !segundo) throw new Error('faltan lugares')
+  await expect(camara(page)).toHaveCount(0)
+  expect(paisajes).toEqual([])
+  await caminarHasta(page, lugar.llegada, RADIO_DE_LLEGADA)
+  await camara(page).click()
+  await expect(disparador(page)).toBeEnabled()
+  expect(new Set(paisajes).size).toBe(1)
+  await revisarPantalla(page)
   await revisarAnonimato(page)
-  await page.getByRole('button', { name: 'Cerrar' }).click()
+
+  // Tocar antes de tiempo solo repite la ayuda, y el texto nunca pisa el visor.
+  const ayuda = page.locator('.ayuda p:not(.reserva)')
+  await expect(ayuda).toHaveText(`Pista: ${lugar.paisaje.ayuda}`)
+  await disparador(page).click()
+  await expect(ayuda).toHaveClass('insiste')
+  await expect(ayuda).toHaveText(/Probá un poco más/, { timeout: 25_000 })
+  const visor = await page.locator('.visor').boundingBox()
+  const cartel = await ayuda.boundingBox()
+  expect((cartel?.y ?? 0) + (cartel?.height ?? Infinity)).toBeLessThanOrEqual(visor?.y ?? 0)
+
+  // Volver deja todo como estaba.
+  const antes = await guardada(page)
   await page.getByRole('button', { name: 'Volver al mapa' }).click()
   await expect(page.locator('.marco')).toBeFocused()
+  expect(await guardada(page)).toEqual(antes)
+
+  await fotografiar(page, lugar)
+  // La foto se está revelando y ya está guardada.
+  await expect(page.locator('.humedad')).toHaveCount(1)
+  expect((await guardada(page)).lugares[lugar.id]).toBe('revelado')
+  expect((await guardada(page)).buscado).toBe(segundo.id)
+  await expect(page.locator('.humedad')).toHaveCount(0, { timeout: 10_000 })
+  await expect(page.getByText(lugar.relato)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Así llegué a esta foto' })).toHaveAttribute('href', lugar.enlace)
+  await expect(page.locator('.sello')).toContainText(lugar.toma.hora)
+  await revisarPantalla(page)
+  await revisarAnonimato(page)
+
+  // Ya revelada, tocarla la abre sola y entera.
+  const foto = page.getByRole('button', { name: /^Ver en grande/ })
+  await foto.click()
+  const grande = page.getByRole('dialog').getByRole('img')
+  await expect(grande).toBeInViewport({ ratio: 1 })
+  const proporcion = await grande.evaluate((e) => {
+    const { width, height } = e.getBoundingClientRect()
+    const { naturalWidth, naturalHeight } = e as HTMLImageElement
+    return width / height / (naturalWidth / naturalHeight)
+  })
+  expect(proporcion).toBeCloseTo(1, 1)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(foto).toBeFocused()
+
+  await page.reload()
+  await expect(page.locator('.marco canvas')).toBeVisible()
+  await page.getByRole('button', { name: 'Diario' }).click()
+  await siguientePagina(page)
+  await page.locator('.cuadro').first().click()
+  await expect(page.getByRole('heading', { name: lugar.nombre })).toBeFocused()
+  await expect(page.getByText(lugar.relato)).toBeVisible()
+  await expect(page.locator('.humedad')).toHaveCount(0)
+  expect(new Set(paisajes).size).toBe(1)
   expect(problemas).toEqual([])
+})
+
+test('si el paisaje no carga, se explica y se puede reintentar; con menos movimiento no hay fundido', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.route('**/paisajes/*', (ruta) => ruta.abort())
+  await crearPersonaje(page)
+  const [lugar] = lugares
+  if (!lugar) throw new Error('falta un lugar')
+  await caminarHasta(page, lugar.llegada, RADIO_DE_LLEGADA)
+  await camara(page).click()
+  await expect(page.getByRole('alert')).toContainText('No pudimos cargar el paisaje')
+  await revisarPantalla(page)
+  await page.getByRole('button', { name: 'Volver al mapa' }).click()
+  await camara(page).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.unroute('**/paisajes/*')
+  await page.getByRole('button', { name: 'Reintentar' }).click()
+  await expect(disparador(page)).toBeEnabled()
+  await encuadrar(page, lugar)
+  await disparador(page).click()
+  await expect(page.getByText(lugar.relato)).toBeVisible()
+  await expect(page.locator('.humedad, .destello')).toHaveCount(0)
+})
+
+test('con los dedos: el zoom de la cámara y las páginas del diario', async ({ page }) => {
+  await crearPersonaje(page)
+  const [lugar] = lugares
+  if (!lugar) throw new Error('falta un lugar')
+  await caminarHasta(page, lugar.llegada, RADIO_DE_LLEGADA)
+  const cdp = await page.context().newCDPSession(page)
+  const dedos = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...puntos: [x: number, y: number][]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: puntos.map(([x, y], id) => ({ x, y, id })) })
+
+  await camara(page).click()
+  await expect(disparador(page)).toBeEnabled()
+  expect(await zoom(page)).toBeCloseTo(ZOOM.inicial)
+  await dedos('touchStart', [120, 300])
+  await dedos('touchStart', [120, 300], [240, 300])
+  await dedos('touchMove', [140, 300], [220, 300])
+  await dedos('touchEnd')
+  await expect.poll(() => zoom(page)).toBeLessThan(1)
+  await page.keyboard.press('Escape')
+
+  // De costado pasa la página; hacia abajo la desplaza, aunque el dedo se tuerza un poco.
+  await page.getByRole('button', { name: 'Diario' }).click()
+  const deslizar = async (desde: [number, number], hasta: [number, number]) => {
+    await dedos('touchStart', desde)
+    for (let i = 1; i <= 8; i++) {
+      const en = (eje: 0 | 1) => desde[eje] + ((hasta[eje] - desde[eje]) * i) / 8
+      await dedos('touchMove', [en(0), en(1)])
+    }
+    await dedos('touchEnd')
+  }
+  const hoja = page.locator('.hoja')
+  await expect(page.getByRole('heading', { name: textos.titulo })).toBeFocused()
+  await deslizar([200, 500], [120, 250])
+  await expect.poll(() => hoja.evaluate((e) => e.scrollTop)).toBeGreaterThan(100)
+  await expect(page.getByRole('heading', { name: textos.titulo })).toHaveCount(1)
+  await deslizar([280, 300], [120, 320])
+  await expect(page.getByRole('heading', { name: 'El rollo' })).toBeFocused()
+  // Deslizar sobre una foto no la abre, y vuelve a la página anterior.
+  await deslizar([100, 420], [260, 420])
+  await expect(page.getByRole('heading', { name: textos.titulo })).toBeFocused()
+  await deslizar([100, 420], [260, 420])
+  await expect(page.getByRole('heading', { name: textos.titulo })).toHaveCount(1)
 })
 
 test('encontrar todos los lugares, revelarlos, ver el final y comenzar de nuevo', async ({
   page,
   baseURL,
 }) => {
-  test.setTimeout(120_000)
+  test.setTimeout(180_000)
   const problemas = vigilar(page, baseURL)
   await crearPersonaje(page)
   const claroInicial = (await guardada(page)).despejado.length
-  for (const { id, llegada } of lugares) {
-    if ((await guardada(page)).lugares[id] !== 'pendiente') continue
-    await caminarHasta(page, llegada, RADIO_DE_LLEGADA)
+  for (const lugar of lugares) {
+    await expect(page.getByRole('button', { name: 'Ver el final' })).toHaveCount(0)
+    await caminarHasta(page, lugar.llegada, RADIO_DE_LLEGADA)
+    await fotografiar(page, lugar)
+    // Tocar la foto adelanta el final del revelado.
+    await page.getByRole('button', { name: /^Terminar de revelar/ }).click()
+    await expect(page.locator('.humedad')).toHaveCount(0)
+    expect((await guardada(page)).lugares[lugar.id]).toBe('revelado')
+    if (lugar !== lugares.at(-1)) await page.getByRole('button', { name: 'Cerrar el diario' }).click()
   }
-  await expect
-    .poll(async () => Object.values((await guardada(page)).lugares))
-    .toEqual(lugares.map(() => 'encontrado'))
-  await expect(page.getByRole('button', { name: 'Ver el final' })).toHaveCount(0)
-
-  await page.getByRole('button', { name: 'Rollo' }).click()
-  for (let numero = 1; numero <= total; numero++) {
-    await revelar(page, numero)
-  }
+  await expect(page.getByRole('button', { name: 'Ver el final' })).toBeVisible()
+  await revisarPantalla(page)
+  for (let i = 0; i < total; i++) await page.keyboard.press('ArrowLeft')
+  await expect(page.getByRole('heading', { name: 'El rollo' })).toBeFocused()
   await expect(page.getByText(`${total} de ${total}`)).toBeVisible()
   await revisarAnonimato(page)
   const cargadas = page.locator('.tira img')
@@ -278,8 +477,9 @@ test('encontrar todos los lugares, revelarlos, ver el final y comenzar de nuevo'
     .poll(() => cargadas.evaluateAll((fotos) => fotos.every((f) => (f as HTMLImageElement).naturalWidth > 0)))
     .toBe(true)
 
-  await page.getByRole('button', { name: 'Volver al mapa' }).click()
+  await page.getByRole('button', { name: 'Cerrar el diario' }).click()
   await expect(page.locator('.bandeja')).toHaveCount(0)
+  await expect(camara(page)).toHaveCount(0)
   await revisarPantalla(page)
   await page.getByRole('button', { name: 'Ver el final' }).click()
   await expect(page.getByText(textos.final.autor)).toBeVisible()
@@ -354,10 +554,12 @@ test('elegir otra foto, acercarse, llegar, revelarla y seguir buscando la siguie
   await expect(anuncio(page).getByText('¡Es acá!')).toHaveCount(1)
 
   await bandeja.click()
-  await page.getByRole('button', { name: `Revelar la foto ${indice + 1}` }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Abrir la cámara' }).click()
+  await expect(disparador(page)).toBeEnabled()
+  await encuadrar(page, elegida)
+  await disparador(page).click()
   await expect(page.getByText(elegida.relato)).toBeVisible()
-  await expect(titulo).toBeFocused()
-  await page.getByRole('button', { name: 'Cerrar' }).click()
+  await page.getByRole('button', { name: 'Cerrar el diario' }).click()
   await expect(bandeja).toContainText(siguiente.pista)
   await expect(cercania(page)).toHaveText('Todavía está lejos')
 
@@ -365,8 +567,12 @@ test('elegir otra foto, acercarse, llegar, revelarla y seguir buscando la siguie
   await expect(page.locator('.marco canvas')).toBeVisible()
   await expect(bandeja).toContainText(siguiente.pista)
   await expect(cercania(page)).toHaveText('Todavía está lejos')
-  await page.getByRole('button', { name: 'Rollo' }).click()
+  await page.getByRole('button', { name: 'Diario' }).click()
+  await siguientePagina(page)
   await expect(page.locator('.cuadro', { hasText: 'La que buscás' })).toContainText(`Foto ${indice + 2}`)
+  await page.locator('.cuadro', { hasText: 'La que buscás' }).click()
+  await page.getByRole('button', { name: 'Volver al mapa' }).click()
+  await expect(bandeja).toBeVisible()
 })
 
 test('arrastrar y hacer zoom no hacen caminar, y recargar a mitad de camino no pierde nada', async ({
@@ -458,12 +664,12 @@ test('sin permiso para guardar se juega igual y se avisa una sola vez', async ({
   await page.getByRole('button', { name: 'Entendido' }).click()
   await crearPersonajeSinRecargar(page)
   await expect(page.locator('.marco canvas')).toBeVisible()
-  await page.getByRole('button', { name: 'Rollo' }).click()
+  await page.getByRole('button', { name: 'Diario' }).click()
   await expect(page.getByText(`0 de ${total}`)).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
-test('si el dispositivo no puede mostrar el mapa, se explica y se puede ver el rollo', async ({ page }) => {
+test('si el dispositivo no puede mostrar el mapa, se explica y se puede ver el diario', async ({ page }) => {
   await page.addInitScript(() => {
     const original = HTMLCanvasElement.prototype.getContext
     HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, tipo: string, ...resto: unknown[]) {
@@ -476,11 +682,11 @@ test('si el dispositivo no puede mostrar el mapa, se explica y se puede ver el r
   await crearPersonajeSinRecargar(page)
   await expect(page.getByRole('alert')).toContainText('No pudimos mostrar el mapa')
   await revisarPantalla(page)
-  await page.getByRole('button', { name: 'Rollo' }).click()
-  await expect(page.getByRole('heading', { name: 'El rollo de Ana' })).toBeVisible()
+  await page.getByRole('button', { name: 'Diario' }).click()
+  await expect(page.getByText('El diario de Ana')).toBeVisible()
 })
 
-test('una partida corta solo con el teclado', async ({ page }) => {
+test('una partida corta solo con el teclado, con la cámara y el diario', async ({ page }) => {
   await page.goto('/')
   const tecla = async (...teclas: string[]) => {
     for (const t of teclas) await page.keyboard.press(t)
@@ -525,29 +731,59 @@ test('una partida corta solo con el teclado', async ({ page }) => {
   await expect(bandeja).toHaveCSS('outline-style', 'solid')
   await tecla('Enter')
   const dialogo = page.getByRole('dialog')
-  await expect(dialogo.getByRole('button', { name: 'Volver al mapa' })).toBeFocused()
+  await expect(dialogo.getByRole('button', { name: 'Abrir la cámara' })).toBeFocused()
   // El lugar se encuentra antes de llegar al cruce: hay que esperar a que termine esa cuadra.
   await page.waitForTimeout(4000)
   const antesDeMirar = await dondeEsta(page)
-  await tecla('ArrowRight')
-  await expect(dialogo.getByRole('heading', { level: 2 })).toHaveText(`Foto 2 de ${total}`)
-  await tecla('ArrowLeft', 'Tab')
-  await expect(page.getByRole('button', { name: 'Revelar la foto 1' })).toBeFocused()
-  await tecla('Enter')
-  await expect(dialogo.getByRole('heading', { level: 2 })).toBeFocused()
-  // Con el foco en el título, las flechas siguen pasando fotos y no hacen caminar.
   await tecla('ArrowRight')
   await expect(dialogo.getByRole('heading', { level: 2 })).toHaveText(`Foto 2 de ${total}`)
   await tecla('Escape')
   await expect(bandeja).toBeFocused()
   expect(await dondeEsta(page)).toEqual(antesDeMirar)
 
+  // El botón de la cámara está justo antes que la bandeja.
+  const [lugar] = lugares
+  if (!lugar) throw new Error('falta un lugar')
   await tecla('Shift+Tab')
-  for (let i = 0; i < 8 && !(await page.getByRole('button', { name: 'Rollo' }).evaluate((e) => e === document.activeElement)); i++)
-    await tecla('Shift+Tab')
+  await expect(camara(page)).toBeFocused()
   await tecla('Enter')
-  await expect(page.getByRole('heading', { name: 'El rollo de Ana' })).toBeFocused()
+  await expect(page.locator('.escena')).toBeFocused()
+  await expect(disparador(page)).toBeEnabled()
+  const dicho = page.locator('.camara .solo-lectores[role=status]')
+  await expect(dicho).toContainText(lugar.paisaje.ayuda)
+  // La barra antes de tiempo no saca nada.
+  await tecla('Space')
+  await expect(page.locator('.escena')).toBeFocused()
+  const { inicio } = lugar.paisaje
+  const pasos = (distancia: number, hacia: string, hastaAlla: string) =>
+    Array.from({ length: Math.round(Math.abs(distancia) / 40) }, () => (distancia > 0 ? hacia : hastaAlla))
+  await tecla(...pasos(inicio.x, 'ArrowLeft', 'ArrowRight'))
+  await expect(dicho).toContainText('Falta mirar más')
+  await tecla(...pasos(inicio.y, 'ArrowUp', 'ArrowDown'))
+  await expect(dicho).toContainText('El centro está bien. Alejá un poco el zoom.')
+  await tecla('-', '-', '-', '-', '-', '-')
+  await expect(dicho).toContainText('¡Ese es el encuadre!')
+  await tecla('Tab', 'Tab')
+  await expect(disparador(page)).toBeFocused()
+  await tecla('Enter')
+
+  // Se abre el diario en su página, con el foco en el título.
+  await expect(page.getByRole('heading', { name: lugar.nombre })).toBeFocused()
+  expect((await guardada(page)).lugares[lugar.id]).toBe('revelado')
+  await tecla('ArrowRight')
+  await expect(page.getByRole('heading', { name: '¿Dónde es esto?' })).toBeFocused()
+  await tecla('ArrowLeft', 'ArrowLeft')
+  await expect(page.getByRole('heading', { name: 'El rollo' })).toBeFocused()
   await expect(page.getByText(`1 de ${total}`)).toBeVisible()
-  await tecla('Tab', 'Tab', 'Enter')
-  await expect(dialogo.getByRole('heading', { level: 2 })).toHaveText(`Foto 1 de ${total}`)
+  await tecla('Tab', 'Enter')
+  await expect(page.getByRole('heading', { name: lugar.nombre })).toBeFocused()
+  await tecla('Shift+Tab', 'Enter')
+  await expect(page.getByRole('dialog', { name: 'Foto en grande' })).toBeVisible()
+  // Con la foto abierta, las teclas son de ella: ni pasan de página ni cierran el diario.
+  await tecla('ArrowRight', 'Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: lugar.nombre })).toBeVisible()
+  await tecla('Escape')
+  await expect(page.locator('.marco')).toBeFocused()
+  expect(await dondeEsta(page)).toEqual(antesDeMirar)
 })
