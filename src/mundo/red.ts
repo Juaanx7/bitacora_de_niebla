@@ -138,43 +138,57 @@ export function puntoMasCercano(red: Red, p: Punto): PuntoEnRed {
   return mejor
 }
 
-/** El camino más corto en unidades de mapa, o `null` si no hay ninguno. */
-export function buscarCamino(desde: PuntoEnRed, hasta: PuntoEnRed): Ruta | null {
-  if (desde.tramo === hasta.tramo) return [hasta]
+/** Cómo se llega a un nodo por el camino más corto. */
+interface Llegada {
+  readonly costo: number
+  readonly tramo: Tramo
+  readonly previo: Nodo | null
+}
 
-  const costos = new Map<Nodo, number>()
-  const llegadas = new Map<Nodo, { tramo: Tramo; previo: Nodo | null }>()
+/** Visita los nodos del más cercano al más lejano, hasta el final o hasta que `seguir` diga que no. */
+function recorrer(desde: PuntoEnRed, seguir: (nodo: Nodo, costo: number) => boolean): Map<Nodo, Llegada> {
+  const llegadas = new Map<Nodo, Llegada>()
   const abiertos = new Set<Nodo>()
   const cerrados = new Set<Nodo>()
   const probar = (nodo: Nodo, costo: number, tramo: Tramo, previo: Nodo | null) => {
-    if (cerrados.has(nodo) || costo >= (costos.get(nodo) ?? Infinity)) return
-    costos.set(nodo, costo)
-    llegadas.set(nodo, { tramo, previo })
+    if (cerrados.has(nodo) || costo >= (llegadas.get(nodo)?.costo ?? Infinity)) return
+    llegadas.set(nodo, { costo, tramo, previo })
     abiertos.add(nodo)
   }
   probar(desde.tramo.a, desde.parte * desde.tramo.largo, desde.tramo, null)
   probar(desde.tramo.b, (1 - desde.parte) * desde.tramo.largo, desde.tramo, null)
 
-  let mejorCosto = Infinity
-  let ultimo: Nodo | null = null
   while (abiertos.size > 0) {
     let actual: Nodo | null = null
     let costo = Infinity
     for (const nodo of abiertos) {
-      const c = costos.get(nodo) ?? Infinity
+      const c = llegadas.get(nodo)?.costo ?? Infinity
       if (c < costo) [actual, costo] = [nodo, c]
     }
-    if (!actual || costo >= mejorCosto) break
+    if (!actual || !seguir(actual, costo)) break
     abiertos.delete(actual)
     cerrados.add(actual)
-    if (actual === hasta.tramo.a || actual === hasta.tramo.b) {
-      const resto = distancia(actual, hasta)
-      if (costo + resto < mejorCosto) [mejorCosto, ultimo] = [costo + resto, actual]
-    }
     for (const tramo of actual.tramos) {
       probar(otroExtremo(tramo, actual), costo + tramo.largo, tramo, actual)
     }
   }
+  return llegadas
+}
+
+/** El camino más corto en unidades de mapa, o `null` si no hay ninguno. */
+export function buscarCamino(desde: PuntoEnRed, hasta: PuntoEnRed): Ruta | null {
+  if (desde.tramo === hasta.tramo) return [hasta]
+
+  let mejorCosto = Infinity
+  let ultimo = null as Nodo | null
+  const llegadas = recorrer(desde, (nodo, costo) => {
+    if (costo >= mejorCosto) return false
+    if (nodo === hasta.tramo.a || nodo === hasta.tramo.b) {
+      const total = costo + distancia(nodo, hasta)
+      if (total < mejorCosto) [mejorCosto, ultimo] = [total, nodo]
+    }
+    return true
+  })
   if (!ultimo) return null
 
   const ruta: PuntoEnRed[] = [hasta]
@@ -185,6 +199,20 @@ export function buscarCamino(desde: PuntoEnRed, hasta: PuntoEnRed): Ruta | null 
     nodo = llegada.previo
   }
   return ruta
+}
+
+/**
+ * Prepara las distancias por las calles desde un punto a toda la red. Es la parte costosa y se hace
+ * una vez: la función que devuelve solo mira los dos extremos del tramo.
+ */
+export function medirDesde(origen: PuntoEnRed): (punto: PuntoEnRed) => number {
+  const llegadas = recorrer(origen, () => true)
+  const hasta = (nodo: Nodo) => llegadas.get(nodo)?.costo ?? Infinity
+  return (punto) => {
+    const { a, b, largo } = punto.tramo
+    if (punto.tramo === origen.tramo) return distancia(punto, origen)
+    return Math.min(hasta(a) + punto.parte * largo, hasta(b) + (1 - punto.parte) * largo)
+  }
 }
 
 /** Lo que mide el recorrido que sale de un punto y pasa por los demás. */

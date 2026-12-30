@@ -1,6 +1,6 @@
 import { APARIENCIAS, CAMINOS, ESTADOS, esCelda, type Partida, type Posicion } from '../reglas'
 
-export const VERSION_ACTUAL = 2
+export const VERSION_ACTUAL = 3
 
 /** Lo que una conversión necesita saber del mapa. Lo da quien crea el progreso. */
 export interface Entorno {
@@ -11,17 +11,19 @@ export interface Entorno {
 /**
  * Conversiones de versiones viejas. La clave es la versión de origen y la función
  * devuelve la partida con la forma de la versión siguiente. Al subir VERSION_ACTUAL
- * a 3 se agrega acá `2: (partida) => ...`.
+ * a 4 se agrega acá `3: (partida) => ...`.
  */
 export type Conversiones = Readonly<
   Record<number, (partida: unknown, entorno: Entorno) => unknown>
 >
 const CONVERSIONES: Conversiones = {
   1: (partida, entorno) => {
-    if (!esPartidaSinNiebla(partida)) return null
+    if (!esPartidaDeLaVersion1(partida)) return null
     const encontrados = Object.keys(partida.lugares).filter((id) => partida.lugares[id] !== 'pendiente')
     return { ...partida, despejado: [...new Set(entorno.despejadoInicial(partida.posicion, encontrados))] }
   },
+  // Sin foto buscada, `ajustarAlContenido` elige la primera sin revelar según el orden actual del rollo.
+  2: (partida) => (esPartidaDeLaVersion2(partida) ? { ...partida, buscado: null } : null),
 }
 
 export type Lectura =
@@ -64,12 +66,19 @@ const esUnoDe = (opciones: readonly string[], valor: unknown) =>
   typeof valor === 'string' && opciones.includes(valor)
 
 const esPartida = (valor: unknown): valor is Partida =>
-  esPartidaSinNiebla(valor) &&
+  esPartidaDeLaVersion2(valor) &&
+  'buscado' in valor &&
+  (valor.buscado === null || typeof valor.buscado === 'string')
+
+type PartidaDeLaVersion2 = Omit<Partida, 'buscado'>
+
+const esPartidaDeLaVersion2 = (valor: unknown): valor is PartidaDeLaVersion2 =>
+  esPartidaDeLaVersion1(valor) &&
   'despejado' in valor &&
   Array.isArray(valor.despejado) &&
   valor.despejado.every(esCelda)
 
-function esPartidaSinNiebla(valor: unknown): valor is Omit<Partida, 'despejado'> {
+function esPartidaDeLaVersion1(valor: unknown): valor is Omit<PartidaDeLaVersion2, 'despejado'> {
   if (!esObjeto(valor)) return false
   const { introVista, personaje, lugares, vecinosHablados, posicion, finalVisto } = valor
   return (

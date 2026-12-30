@@ -35,7 +35,9 @@ void main() {
 
   vec2 mundo = vec2(${ANCHO}.0, ${ALTO}.0);
   vec2 orilla = min(vMundo, mundo - vMundo);
-  float adentro = step(0.0, min(orilla.x, orilla.y));
+  // Detrás de la bandeja puede verse el borde de abajo: ahí la niebla cierra de a poco, y del lado de afuera.
+  float adentro = step(0.0, min(orilla.x, vMundo.y));
+  adentro *= smoothstep(-70.0, 0.0, mundo.y - vMundo.y + min(0.0, grano * 20.0));
   adentro *= mix(1.0, smoothstep(0.0, 130.0, min(orilla.x, orilla.y) + grano * 40.0), uBorde);
 
   float visto = texture(uMascara, vMundo / vec2(${ANCHO_DE_MASCARA}.0, ${ALTO_DE_MASCARA}.0)).r;

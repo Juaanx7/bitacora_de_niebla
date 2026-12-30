@@ -25,8 +25,10 @@ export interface Posicion {
 export interface Partida {
   readonly introVista: boolean
   readonly personaje: Personaje | null
-  /** Un estado por cada lugar del contenido, con el id como clave. */
+  /** Un estado por cada lugar del contenido, con el id como clave y en el orden del rollo. */
   readonly lugares: Readonly<Record<string, EstadoLugar>>
+  /** El lugar de la foto que se busca. Nunca es una revelada; es `null` si ya no falta ninguna. */
+  readonly buscado: string | null
   readonly vecinosHablados: readonly string[]
   /** `null` mientras el personaje no se haya movido. */
   readonly posicion: Posicion | null
@@ -38,6 +40,7 @@ export interface Partida {
 export type Accion =
   | { readonly tipo: 'terminarIntro' }
   | { readonly tipo: 'crearPersonaje'; readonly personaje: Personaje }
+  | { readonly tipo: 'buscarFoto'; readonly lugar: string }
   | { readonly tipo: 'encontrarLugar'; readonly lugar: string }
   | { readonly tipo: 'revelarFoto'; readonly lugar: string }
   | { readonly tipo: 'hablarConVecino'; readonly vecino: string }
@@ -46,11 +49,13 @@ export type Accion =
   | { readonly tipo: 'verFinal' }
   | { readonly tipo: 'comenzarDeNuevo' }
 
+/** Los ids van en el orden del rollo: la primera foto es la primera que se busca. */
 export function crearPartida(idsDeLugares: readonly string[]): Partida {
   return {
     introVista: false,
     personaje: null,
     lugares: Object.fromEntries(idsDeLugares.map((id) => [id, 'pendiente' as const])),
+    buscado: idsDeLugares[0] ?? null,
     vecinosHablados: [],
     posicion: null,
     despejado: [],
@@ -60,13 +65,23 @@ export function crearPartida(idsDeLugares: readonly string[]): Partida {
 
 /**
  * Pone la partida al día con el contenido actual: un lugar nuevo entra como
- * `pendiente` y uno que ya no existe se descarta.
+ * `pendiente` y uno que ya no existe se descarta. Si la foto buscada no sirve más,
+ * se busca la primera sin revelar.
  */
 export function ajustarAlContenido(partida: Partida, idsDeLugares: readonly string[]): Partida {
   const lugares = Object.fromEntries(
     idsDeLugares.map((id) => [id, estadoDe(partida, id) ?? ('pendiente' as const)]),
   )
-  return { ...partida, lugares }
+  const { buscado } = partida
+  const sigue = buscado !== null && Object.hasOwn(lugares, buscado) && lugares[buscado] !== 'revelado'
+  return { ...partida, lugares, buscado: sigue ? buscado : siguienteSinRevelar(lugares) }
+}
+
+/** La próxima foto sin revelar después de `desde`, dando la vuelta, o la primera si no se dice desde dónde. */
+function siguienteSinRevelar(lugares: Partida['lugares'], desde?: string): string | null {
+  const ids = Object.keys(lugares)
+  const corte = desde === undefined ? 0 : ids.indexOf(desde) + 1
+  return [...ids.slice(corte), ...ids.slice(0, corte)].find((id) => lugares[id] !== 'revelado') ?? null
 }
 
 export function estadoDe(partida: Partida, lugar: string): EstadoLugar | undefined {
@@ -95,11 +110,20 @@ export function aplicar(partida: Partida, accion: Accion): Partida {
       return { ...partida, personaje: { ...accion.personaje, nombre } }
     }
 
+    case 'buscarFoto': {
+      const estado = estadoDe(partida, accion.lugar)
+      if (!partida.personaje || !estado || estado === 'revelado') return partida
+      return partida.buscado === accion.lugar ? partida : { ...partida, buscado: accion.lugar }
+    }
+
     case 'encontrarLugar':
       return avanzarLugar(partida, accion.lugar, 'pendiente', 'encontrado')
 
-    case 'revelarFoto':
-      return avanzarLugar(partida, accion.lugar, 'encontrado', 'revelado')
+    case 'revelarFoto': {
+      const nueva = avanzarLugar(partida, accion.lugar, 'encontrado', 'revelado')
+      if (nueva === partida || partida.buscado !== accion.lugar) return nueva
+      return { ...nueva, buscado: siguienteSinRevelar(nueva.lugares, accion.lugar) }
+    }
 
     case 'hablarConVecino':
       if (!partida.personaje || partida.vecinosHablados.includes(accion.vecino)) return partida

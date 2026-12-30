@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { leerFuentes } from '../herramientas/contenido'
 import { validarContenido, validarMapa } from '../src/contenido/validar'
-import { limitarCentro, limitesDeEscala } from '../src/mundo/camara'
+import { centrarEn, escalaNatural, limitarCentro, limitesDeEscala } from '../src/mundo/camara'
 import { avanzar, pasoCerca, quieto, tomarRuta, type Caminante } from '../src/mundo/caminata'
+import { cercaniaSegun, type Cercania } from '../src/mundo/cercania'
 import { ANCHO_DE_CALLE, ANCHO_DEL_RIO, RADIO_DE_LLEGADA, RADIO_DE_SALUDO } from '../src/mundo/medidas'
 import {
   celdasDelCirculo,
@@ -20,6 +21,7 @@ import {
   crearRed,
   enTramo,
   largoDeRuta,
+  medirDesde,
   partesSueltas,
   puntoMasCercano,
   redCaminable,
@@ -163,6 +165,63 @@ describe('red de calles', () => {
     const [a, b] = sueltas.tramos
     if (!a || !b) throw new Error('faltan tramos')
     expect(buscarCamino(enTramo(a, 0.5), enTramo(b, 0.5))).toBeNull()
+  })
+})
+
+describe('cercanía', () => {
+  it.each(lugares.map((l) => [l.id, l.llegada] as const))(
+    'la distancia hasta %s es el largo del camino más corto, desde cualquier calle',
+    (_, llegada) => {
+      const meta = puntoMasCercano(red, proyectar(llegada))
+      const medir = medirDesde(meta)
+      const otros = red.tramos.filter((__, i) => i % 40 === 0).map((tramo) => enTramo(tramo, 0.3))
+      for (const punto of [inicio, meta, enTramo(meta.tramo, 0.1), ...otros]) {
+        const ruta = buscarCamino(punto, meta)
+        if (!ruta) throw new Error('no hay camino')
+        expect(medir(punto)).toBeCloseTo(largoDeRuta(punto, ruta), 6)
+      }
+    },
+  )
+
+  const recorrer = (encontrado: boolean, distancias: number[]) => {
+    const avisos: Cercania[] = []
+    let anterior: Cercania | null = null
+    for (const porCalle of distancias) {
+      const aviso = cercaniaSegun({ porCalle, recta: porCalle, encontrado }, anterior)
+      if (aviso !== anterior) avisos.push(aviso)
+      anterior = aviso
+    }
+    return avisos
+  }
+
+  it('avisa según la distancia y si el lugar ya se encontró', () => {
+    expect(recorrer(false, [900, 501, 499, 181, 179, 20])).toEqual(['lejos', 'cerca', 'muyCerca'])
+    expect(recorrer(false, [20, 200, 220, 520, 540])).toEqual(['muyCerca', 'cerca', 'lejos'])
+    expect(recorrer(true, [900, 81, 79, 0, 100, 120])).toEqual(['conocido', 'aca', 'conocido'])
+  })
+
+  it.each([
+    [500, false, ['lejos', 'cerca']],
+    [180, false, ['cerca', 'muyCerca']],
+    [80, true, ['conocido', 'aca']],
+  ])('al ir y volver por el límite de %i no parpadea', (limite, encontrado, esperado) => {
+    const vaiven = Array.from({ length: 40 }, (_, i) => limite + 12 * Math.cos(i))
+    expect(recorrer(encontrado, vaiven)).toEqual(esperado)
+  })
+
+  it('donde un lugar se encuentra, siempre es acá', () => {
+    for (const { llegada } of lugares) {
+      const meta = puntoMasCercano(red, proyectar(llegada))
+      const medir = medirDesde(meta)
+      for (const tramo of red.tramos) {
+        for (const parte of [0, 0.25, 0.5, 0.75, 1]) {
+          const punto = enTramo(tramo, parte)
+          const recta = distancia(punto, meta)
+          if (recta > RADIO_DE_LLEGADA) continue
+          expect(cercaniaSegun({ porCalle: medir(punto), recta, encontrado: true }, null)).toBe('aca')
+        }
+      }
+    }
   })
 })
 
@@ -428,6 +487,22 @@ it('la cámara no muestra nada de afuera del mundo', () => {
         expect(vista.y - alto / 2 / escala).toBeGreaterThanOrEqual(-1e-6)
         expect(vista.y + alto / 2 / escala).toBeLessThanOrEqual(ALTO + 1e-6)
       }
+    }
+  }
+})
+
+it('la bandeja no tapa al personaje en ninguna calle, y lo de afuera solo queda detrás de ella', () => {
+  for (const [ancho, alto] of [[360, 640], [393, 852], [1280, 800], [740, 360]] as const) {
+    const abajo = 130
+    const pantalla = { ancho, alto, abajo }
+    const escala = Math.max(escalaNatural(pantalla), limitesDeEscala(pantalla).minima)
+    for (const { x, y } of red.nodos) {
+      const vista = centrarEn({ x, y: y - 30 }, escala, pantalla)
+      const pies = alto / 2 + (y - vista.y) * escala
+      expect(pies).toBeGreaterThan(0)
+      expect(pies).toBeLessThan(alto - abajo)
+      expect(vista.y - alto / 2 / escala).toBeGreaterThanOrEqual(-1e-6)
+      expect(vista.y + (alto / 2 - abajo) / escala).toBeLessThanOrEqual(ALTO + 1e-6)
     }
   }
 })

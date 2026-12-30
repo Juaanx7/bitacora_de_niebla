@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { direccionDeDibujo, type Contenido } from '../contenido'
-import type { EstadoDeLaVista, Mundo, Suceso } from '../mundo'
-import { finalHabilitado, type Accion, type Partida } from '../reglas'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { direccionDeDibujo, type Contenido, type Vecino } from '../contenido'
+import type { Cercania, EstadoDeLaVista, Mundo, Suceso } from '../mundo'
+import { estadoDe, finalHabilitado, type Accion, type Partida } from '../reglas'
+import { AVISOS_DE_CERCANIA } from './avisos'
+import { Bandeja } from './Bandeja'
 import { BarraFinal } from './BarraFinal'
 import { Conversacion } from './Conversacion'
+import { FotoEnGrande } from './FotoEnGrande'
+import { Mensajes, type Mensaje } from './Mensajes'
 
 interface Props {
   contenido: Contenido
@@ -21,6 +25,16 @@ const FLECHAS: Readonly<Record<string, { x: number; y: number }>> = {
   ArrowRight: { x: 1, y: 0 },
 }
 
+/** Cuánto dura el destaque de la bandeja al llegar, en milisegundos. */
+const CELEBRACION = 3000
+/** Aire entre la bandeja y lo que la cámara considera libre. */
+const AIRE = 12
+
+const sumar = (previos: readonly Mensaje[], texto: string): Mensaje[] => [
+  ...previos.slice(-2),
+  { numero: (previos.at(-1)?.numero ?? 0) + 1, texto },
+]
+
 export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFinal }: Props) {
   const { lugares, vecinos } = contenido
   const [estado, setEstado] = useState<'cargando' | 'listo' | 'error'>('cargando')
@@ -31,24 +45,39 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
   })
   const [idCerca, setIdCerca] = useState<string | null>(null)
   const [idHablando, setIdHablando] = useState<string | null>(null)
+  const [cercania, setCercania] = useState<{ lugar: string; aviso: Cercania } | null>(null)
+  const [celebra, setCelebra] = useState(false)
+  /** Id del lugar de la foto con la que se abrió la vista en grande. */
+  const [idAbierta, setIdAbierta] = useState<string | null>(null)
   // El foco se marca recién al usar el teclado: el mapa lo recibe solo al aparecer.
   const [conTeclado, setConTeclado] = useState(false)
   // Quedan los últimos: si dos cosas pasan casi juntas, la segunda no tapa a la primera.
   // El número distingue dos anuncios iguales seguidos, para que el lector los vuelva a leer.
-  const [anuncios, setAnuncios] = useState<readonly { numero: number; texto: string }[]>([])
+  const [anuncios, setAnuncios] = useState<readonly Mensaje[]>([])
+  const [mensajes, setMensajes] = useState<readonly Mensaje[]>([])
 
   const marco = useRef<HTMLDivElement>(null)
+  const base = useRef<HTMLDivElement>(null)
   const mundo = useRef<Mundo | null>(null)
   const cerca = vecinos.find(({ id }) => id === idCerca)
   const hablando = vecinos.find(({ id }) => id === idHablando)
 
+  const indiceBuscado = lugares.findIndex(({ id }) => id === partida.buscado)
+  const buscado = lugares[indiceBuscado]
+  const tapado = Boolean(hablando) || idAbierta !== null
+
+  const anunciar = (texto: string) => {
+    setAnuncios((previos) => sumar(previos, texto))
+  }
+  const avisar = (texto: string) => {
+    anunciar(texto)
+    setMensajes((previos) => sumar(previos, texto))
+  }
+  const quitarMensaje = useCallback((numero: number) => {
+    setMensajes((previos) => previos.filter((mensaje) => mensaje.numero !== numero))
+  }, [])
+
   const alOcurrir = (suceso: Suceso) => {
-    const anunciar = (texto: string) => {
-      setAnuncios((previos) => [
-        ...previos.slice(-2),
-        { numero: (previos.at(-1)?.numero ?? 0) + 1, texto },
-      ])
-    }
     const nombreDe = (id: string) => lugares.find((lugar) => lugar.id === id)?.nombre ?? ''
     switch (suceso.tipo) {
       case 'avance':
@@ -57,11 +86,27 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
         return
       case 'lugarEncontrado':
         hacer({ tipo: 'encontrarLugar', lugar: suceso.lugar })
-        anunciar(`Encontraste un lugar de las fotos: ${nombreDe(suceso.lugar)}.`)
+        // Si era el que se buscaba, lo dice el cambio de cercanía.
+        if (suceso.lugar !== partida.buscado) {
+          avisar(`Encontraste otra foto del rollo: ${nombreDe(suceso.lugar)}.`)
+        }
         return
       case 'lugarVisitado':
-        anunciar(`Llegaste a ${nombreDe(suceso.lugar)}.`)
+        if (suceso.lugar !== partida.buscado) anunciar(`Llegaste a ${nombreDe(suceso.lugar)}.`)
         return
+      case 'cercania': {
+        const { lugar, cercania: aviso } = suceso
+        const texto = AVISOS_DE_CERCANIA[aviso]
+        setCercania({ lugar, aviso })
+        if (cercania?.lugar === lugar) {
+          setCelebra(aviso === 'aca')
+          anunciar(aviso === 'aca' ? `${texto} Llegaste a ${nombreDe(lugar)}.` : `${texto}.`)
+        } else if (cercania) {
+          setCelebra(false)
+          anunciar(`Ahora buscás la foto ${lugares.findIndex(({ id }) => id === lugar) + 1}. ${texto}.`)
+        }
+        return
+      }
       case 'vecinoCerca': {
         setIdCerca(suceso.vecino)
         const vecino = vecinos.find(({ id }) => id === suceso.vecino)
@@ -89,6 +134,15 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
     const contenedor = marco.current
     if (!contenedor) return
     let vigente = true
+    const loQueTapa = () => {
+      const arriba = base.current?.getBoundingClientRect().top
+      return arriba === undefined ? 0 : contenedor.getBoundingClientRect().bottom - arriba + AIRE
+    }
+    const observador = new ResizeObserver(() => {
+      // Detrás del rollo el mapa está escondido y todo mide cero.
+      if (contenedor.clientHeight > 0) mundo.current?.ordenar({ tipo: 'dejarLibre', abajo: loQueTapa() })
+    })
+    if (base.current) observador.observe(base.current)
     const { partida: inicial } = ultimo.current
     import('../mundo')
       .then(({ crearMundo }) => {
@@ -99,6 +153,7 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
           lugares,
           vecinos,
           partida: inicial,
+          abajo: loQueTapa(),
           direccionDeDibujo,
           alOcurrir: (suceso) => {
             if (vigente) ultimo.current.alOcurrir(suceso)
@@ -112,6 +167,7 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
           return
         }
         mundo.current = creado
+        creado.ordenar({ tipo: 'dejarLibre', abajo: loQueTapa() })
         creado.actualizar(ultimo.current.partida)
         creado.ordenar({ tipo: 'pausar', pausa: !ultimo.current.visible })
         setEstado('listo')
@@ -123,6 +179,7 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
     return () => {
       mundo.current?.ordenar({ tipo: 'guardar' })
       vigente = false
+      observador.disconnect()
       mundo.current?.destruir()
       mundo.current = null
     }
@@ -142,6 +199,23 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
     marco.current?.focus({ preventScroll: true })
   }, [visible])
 
+  // El botón que abrió un diálogo puede haber desaparecido: sin esto, el foco se perdería.
+  useEffect(() => {
+    if (visible && !tapado && document.activeElement === document.body) {
+      marco.current?.focus({ preventScroll: true })
+    }
+  }, [visible, tapado])
+
+  useEffect(() => {
+    if (!celebra) return
+    const espera = setTimeout(() => {
+      setCelebra(false)
+    }, CELEBRACION)
+    return () => {
+      clearTimeout(espera)
+    }
+  }, [celebra])
+
   useEffect(() => {
     const guardar = () => mundo.current?.ordenar({ tipo: 'guardar' })
     const alOcultar = () => {
@@ -156,7 +230,7 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
   }, [])
 
   const alTeclear = (evento: KeyboardEvent) => {
-    if (hablando || evento.ctrlKey || evento.metaKey || evento.altKey) return
+    if (tapado || evento.ctrlKey || evento.metaKey || evento.altKey) return
     const flecha = FLECHAS[evento.key]
     if (flecha) {
       evento.preventDefault()
@@ -169,6 +243,17 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
       evento.preventDefault()
       setIdHablando(cerca.id)
     }
+  }
+
+  const contarPistas = ({ id, nombre, pistas }: Vecino) => {
+    hacer({ tipo: 'hablarConVecino', vecino: id })
+    const utiles = Object.keys(pistas).filter((lugar) => {
+      const estado = estadoDe(partida, lugar)
+      return estado !== undefined && estado !== 'revelado'
+    }).length
+    if (utiles === 0) avisar(`Las fotos que conoce ${nombre} ya están reveladas.`)
+    else if (utiles === 1) avisar(`Quedó anotada 1 pista de ${nombre}.`)
+    else avisar(`Quedaron anotadas ${utiles} pistas de ${nombre}.`)
   }
 
   return (
@@ -255,6 +340,8 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
         )}
       </div>
 
+      <Mensajes mensajes={mensajes} enPausa={tapado || !visible} alTerminar={quitarMensaje} />
+
       <div className="pie-del-mapa">
         {cerca && !hablando && (
           <button
@@ -266,17 +353,45 @@ export function Mapa({ contenido, partida, visible, hacer, alVerRollo, alVerFina
             Hablar con {cerca.nombre}
           </button>
         )}
-        {finalHabilitado(partida) && <BarraFinal alVerFinal={alVerFinal} />}
+        <div ref={base} className="base">
+          {buscado && (
+            <Bandeja
+              lugar={buscado}
+              numero={indiceBuscado + 1}
+              cercania={cercania?.lugar === buscado.id ? cercania.aviso : null}
+              celebra={celebra}
+              alAbrir={() => {
+                setIdAbierta(buscado.id)
+              }}
+            />
+          )}
+          {finalHabilitado(partida) && <BarraFinal alVerFinal={alVerFinal} />}
+        </div>
       </div>
 
       {hablando && (
         <Conversacion
           vecino={hablando}
           alEscucharTodo={() => {
-            hacer({ tipo: 'hablarConVecino', vecino: hablando.id })
+            contarPistas(hablando)
           }}
           alCerrar={() => {
             setIdHablando(null)
+          }}
+        />
+      )}
+
+      {idAbierta && (
+        <FotoEnGrande
+          contenido={contenido}
+          partida={partida}
+          inicial={idAbierta}
+          hacer={hacer}
+          alCerrar={() => {
+            setIdAbierta(null)
+          }}
+          alSalirABuscar={() => {
+            setIdAbierta(null)
           }}
         />
       )}

@@ -60,6 +60,7 @@ describe('partida dañada', () => {
     ['versión sin conversión', JSON.stringify({ version: 0, partida })],
     ['estado desconocido', JSON.stringify({ version: VERSION_ACTUAL, partida: { ...partida, lugares: { molino: 'x' } } })],
     ['niebla ilegible', JSON.stringify({ version: VERSION_ACTUAL, partida: { ...partida, despejado: ['a'] } })],
+    ['foto buscada ilegible', JSON.stringify({ version: VERSION_ACTUAL, partida: { ...partida, buscado: 7 } })],
     ['partida vieja ilegible', JSON.stringify({ version: 1, partida: { ...partida, lugares: null } })],
     ['campo faltante', JSON.stringify({ version: VERSION_ACTUAL, partida: { ...partida, posicion: undefined } })],
   ])('%s: arranca de cero y conserva una copia', async (_, roto) => {
@@ -97,8 +98,27 @@ describe('versiones', () => {
         return [7, 8, 7]
       },
     })
-    expect(lectura).toEqual({ tipo: 'partida', partida: { ...deLaEtapa1, despejado: [7, 8] } })
+    expect(lectura).toEqual({ tipo: 'partida', partida: { ...deLaEtapa1, despejado: [7, 8], buscado: null } })
     expect(pedidos).toEqual([[deLaEtapa1.posicion, ['molino', 'vado']]])
+  })
+
+  it('una partida de la versión 2 conserva todo y busca la primera foto sin revelar', () => {
+    const deLaEtapa2 = {
+      introVista: true,
+      personaje: partida.personaje,
+      finalVisto: false,
+      lugares: { molino: 'revelado', vado: 'pendiente', mirador: 'encontrado' },
+      vecinosHablados: ['rosa'],
+      posicion: { lon: -64.63, lat: -30.78 },
+      despejado: [3, 1],
+    }
+    const lectura = leerPartida(JSON.stringify({ version: 2, partida: deLaEtapa2 }), entorno)
+    if (lectura.tipo !== 'partida') throw new Error('no se convirtió')
+    // El orden que vale es el del contenido actual, no el que tenía la partida.
+    expect(ajustarAlContenido(lectura.partida, ['molino', 'mirador', 'vado'])).toEqual({
+      ...deLaEtapa2,
+      buscado: 'mirador',
+    })
   })
 
   it('convierte una versión vieja paso a paso', () => {

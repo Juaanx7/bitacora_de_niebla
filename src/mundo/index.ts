@@ -6,6 +6,7 @@ import { Bruma } from './bruma.ts'
 import {
   acercarEn,
   aMundo,
+  centrarEn,
   CENTRO,
   escalaEntera,
   escalaNatural,
@@ -23,6 +24,7 @@ import {
   FiguraDeVecino,
   Huellas,
 } from './figuras.ts'
+import { cercaniaSegun, type Cercania } from './cercania.ts'
 import { escucharGestos } from './gestos.ts'
 import {
   CLARO_AL_CAMINAR,
@@ -41,14 +43,18 @@ import {
   buscarCamino,
   crearRed,
   largoDeRuta,
+  medirDesde,
   puntoMasCercano,
   redCaminable,
   rutaHaciaElCruce,
+  type PuntoEnRed,
   type Ruta,
 } from './red.ts'
 import { Resolucion } from './resolucion.ts'
 import { Suelo } from './suelo.ts'
 import { cargarImagen, cargarLetra, pintarRotulo, subirTexturas } from './texturas.ts'
+
+export type { Cercania } from './cercania.ts'
 
 /** Lo que pasa en el mundo y le interesa al resto del juego. */
 export type Suceso =
@@ -57,6 +63,8 @@ export type Suceso =
   | { readonly tipo: 'lugarEncontrado'; readonly lugar: string }
   /** El personaje se detuvo en un lugar que ya conocía. */
   | { readonly tipo: 'lugarVisitado'; readonly lugar: string }
+  /** Cambió el aviso de la foto buscada, o la foto. */
+  | { readonly tipo: 'cercania'; readonly lugar: string; readonly cercania: Cercania }
   | { readonly tipo: 'vecinoCerca'; readonly vecino: string | null }
   | { readonly tipo: 'hablar'; readonly vecino: string }
   | { readonly tipo: 'sinCamino' }
@@ -74,6 +82,8 @@ export type Orden =
   | { readonly tipo: 'acercar' }
   | { readonly tipo: 'alejar' }
   | { readonly tipo: 'verTodo'; readonly todo: boolean }
+  /** Cuánto tapa la bandeja en el borde de abajo, en puntos de pantalla. */
+  | { readonly tipo: 'dejarLibre'; readonly abajo: number }
   | { readonly tipo: 'pausar'; readonly pausa: boolean }
   /** Avisa ya mismo lo que falta guardar. */
   | { readonly tipo: 'guardar' }
@@ -90,6 +100,8 @@ export interface Opciones {
   readonly vecinos: readonly Vecino[]
   /** Tiene que tener un personaje. */
   readonly partida: Partida
+  /** Como en la orden `dejarLibre`. */
+  readonly abajo: number
   readonly direccionDeDibujo: (archivo: string) => string
   readonly alOcurrir: (suceso: Suceso) => void
 }
@@ -151,6 +163,13 @@ interface Texturas {
   readonly deVecinos: readonly Texture[]
 }
 
+interface Busqueda {
+  readonly lugar: FiguraDeLugar
+  readonly medir: (punto: PuntoEnRed) => number
+  /** El último aviso que se dio. */
+  cercania: Cercania | null
+}
+
 class MundoEnMarcha implements Mundo {
   private readonly app: Application
   private readonly contenedor: HTMLElement
@@ -178,6 +197,7 @@ class MundoEnMarcha implements Mundo {
   private posicionSinAvisar = false
   private desdeElAviso = 0
   private desdeElClaro = 0
+  private busqueda: Busqueda | null = null
   private vecinoCerca: string | null = null
   private estadoDeLaVista = ''
   private reloj = 0
@@ -186,6 +206,7 @@ class MundoEnMarcha implements Mundo {
   private destruido = false
   /** El último tamaño pedido. El de PixiJS puede diferir en décimas, porque redondea a píxeles enteros. */
   private medida: { readonly ancho: number; readonly alto: number }
+  private abajo: number
   private medidor: Medidor | null = null
   private readonly quietud = window.matchMedia('(prefers-reduced-motion: reduce)')
   private readonly observador: ResizeObserver
@@ -198,6 +219,7 @@ class MundoEnMarcha implements Mundo {
     this.contenedor = contenedor
     this.alOcurrir = alOcurrir
     this.medida = { ancho: contenedor.clientWidth, alto: contenedor.clientHeight }
+    this.abajo = opciones.abajo
 
     const { posicion } = partida
     const inicio = puntoMasCercano(this.red, proyectar(posicion ?? mapa.inicio))
@@ -243,7 +265,7 @@ class MundoEnMarcha implements Mundo {
     app.stage.addChild(this.escena)
 
     this.escalaMeta = limitarEscala(escalaNatural(this.pantalla), this.pantalla)
-    this.vista = limitarCentro({ ...this.foco(), escala: this.escalaMeta }, this.pantalla)
+    this.vista = centrarEn(this.foco(), this.escalaMeta, this.pantalla)
 
     const { canvas } = app
     this.dejarDeEscuchar = escucharGestos(canvas, {
@@ -303,6 +325,11 @@ class MundoEnMarcha implements Mundo {
       if (partida.lugares[lugar.id] !== 'pendiente') lugar.encontrado = true
     }
     for (const vecino of this.vecinos) vecino.hablado = partida.vecinosHablados.includes(vecino.id)
+    if (partida.buscado !== (this.busqueda?.lugar.id ?? null)) {
+      const lugar = this.lugares.find(({ id }) => id === partida.buscado)
+      this.busqueda = lugar ? { lugar, medir: medirDesde(lugar.llegada), cercania: null } : null
+    }
+    this.medirCercania()
   }
 
   ordenar(orden: Orden) {
@@ -320,6 +347,9 @@ class MundoEnMarcha implements Mundo {
       case 'verTodo':
         this.verTodo = orden.todo
         this.sigue = true
+        return
+      case 'dejarLibre':
+        this.abajo = orden.abajo
         return
       case 'pausar':
         this.pausado = orden.pausa
@@ -349,7 +379,7 @@ class MundoEnMarcha implements Mundo {
 
   private get pantalla() {
     const { width, height } = this.app.screen
-    return { ancho: width, alto: height }
+    return { ancho: width, alto: height, abajo: this.abajo }
   }
 
   /** Lo que la cámara mantiene en el centro: un poco más arriba que los pies. */
@@ -420,6 +450,21 @@ class MundoEnMarcha implements Mundo {
     this.desdeElAviso += milisegundos
     if (llego || this.desdeElAviso >= ENTRE_AVISOS) this.avisarAvance()
     this.mirarAlrededor(huella)
+    this.medirCercania()
+  }
+
+  /** Avisa si cambió la cercanía de la foto buscada. Se llama en cada paso, así que tiene que costar poco. */
+  private medirCercania() {
+    if (!this.busqueda) return
+    const { lugar, medir, cercania: anterior } = this.busqueda
+    const { punto } = this.caminante
+    const cercania = cercaniaSegun(
+      { porCalle: medir(punto), recta: distancia(punto, lugar.llegada), encontrado: lugar.encontrado },
+      anterior,
+    )
+    if (cercania === anterior) return
+    this.busqueda.cercania = cercania
+    this.alOcurrir({ tipo: 'cercania', lugar: lugar.id, cercania })
   }
 
   /** Encuentra los lugares por los que se pasó y avisa si hay un vecino a mano. */
@@ -492,8 +537,8 @@ class MundoEnMarcha implements Mundo {
     escala = Math.abs(meta - escala) < 0.0005 ? meta : escala * (meta / escala) ** parte
     if (this.sigue) {
       const destino = this.verTodo
-        ? CENTRO
-        : limitarCentro({ ...this.foco(), escala: Math.max(escala, 0.01) }, this.pantalla)
+        ? centrarEn(CENTRO, escala, this.pantalla)
+        : centrarEn(this.foco(), Math.max(escala, 0.01), this.pantalla)
       const arrimo = acercarse(this.verTodo ? 0.009 : 0.0057)
       x += (destino.x - x) * arrimo
       y += (destino.y - y) * arrimo
